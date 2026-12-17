@@ -12,7 +12,8 @@
   const __pending = new Map();
   window.addEventListener("message", (ev) => {
     const d = ev.data;
-    if (!d || d.__sacp !== BRIDGE_CH || !d.id) return;
+    // 只处理扩展桥回来的「响应」：必须带 ok(布尔)；请求是自己发出去的（没有 ok），要忽略
+    if (!d || d.__sacp !== BRIDGE_CH || !d.id || typeof d.ok !== "boolean") return;
     const p = __pending.get(d.id);
     if (!p) return;
     __pending.delete(d.id);
