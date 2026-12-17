@@ -34,7 +34,7 @@
 </style>
 </head>
 <body>
-  <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.3.0</span></h1>
+  <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.3.1</span></h1>
   <div id="cloudNote" class="hint" style="margin:0 0 4px;"></div>
 
   <label for="token">TOKEN（Bearer 后面那串，过期才换）</label>
@@ -50,6 +50,13 @@
   <div class="sec">① 拉取条件</div>
   <label for="pullDate">日期（选「完成」时按这天的完成时间 finishTime 筛；默认今天）</label>
   <input id="pullDate" type="date">
+  <label>时间段（选填，只看几点到几点；完成按完成时间 finishTime，质检中按领取时间 claimTime；留空 = 不限）</label>
+  <div class="row" style="margin-top:0">
+    <input id="timeFrom" type="time">
+    <span class="hint">到</span>
+    <input id="timeTo" type="time">
+    <span class="hint">留空 = 全天</span>
+  </div>
   <label for="modeSel">拉取内容</label>
   <select id="modeSel">
     <option value="zj">质检中（全部，不过滤日期）</option>
