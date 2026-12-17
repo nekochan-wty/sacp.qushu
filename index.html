@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SACP 质检取数</title>
+<style>
+  body { max-width: 560px; margin: 0 auto; padding: 18px 20px 28px; font: 13px/1.5 "Microsoft YaHei", system-ui, sans-serif; color: #1f2329; background: #fff; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  label { display: block; font-size: 12px; color: #555; margin: 6px 0 3px; }
+  textarea { width: 100%; box-sizing: border-box; resize: vertical; font: 11px/1.4 Consolas, monospace; padding: 5px 6px; border: 1px solid #d0d3d6; border-radius: 4px; }
+  select, input[type=date] { padding: 4px 6px; border: 1px solid #d0d3d6; border-radius: 4px; font-size: 13px; }
+  button { border: 0; border-radius: 4px; padding: 6px 12px; font-size: 13px; cursor: pointer; background: #e8eaed; color: #1f2329; }
+  button:hover { filter: brightness(0.96); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.primary { background: #1664ff; color: #fff; }
+  .row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  .hint { color: #8a8f99; font-size: 12px; }
+  #msg { margin-top: 8px; font-size: 12px; white-space: pre-line; }
+  #msg.err { color: #d83931; }
+  #msg.ok { color: #178a3e; }
+  hr { border: 0; border-top: 1px solid #e5e6eb; margin: 10px 0; }
+  .sec { font-size: 12px; color: #1664ff; font-weight: 600; margin: 4px 0 2px; }
+  table.st { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 12px; }
+  table.st td, table.st th { border: 1px solid #e5e6eb; padding: 2px 6px; text-align: left; }
+  table.st th { background: #f5f6f7; font-weight: 600; }
+  .opts label { display: flex; align-items: center; gap: 6px; margin: 4px 0; font-size: 13px; color: #1f2329; cursor: pointer; }
+  .opts input { margin: 0; }
+  #statusFilter { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+  #cols { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+  #preview { margin-top: 8px; padding: 6px 8px; background: #f7f8fa; border-radius: 4px; font-size: 12px; white-space: pre-line; }
+  #preview b { font-size: 13px; }
+  #ledgerDate { width: 140px; }
+  .pad { margin-top: 4px; }
+</style>
+</head>
+<body>
+  <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.3.0</span></h1>
+  <div id="cloudNote" class="hint" style="margin:0 0 4px;"></div>
+
+  <label for="token">TOKEN（Bearer 后面那串，过期才换）</label>
+  <textarea id="token" rows="2" spellcheck="false" placeholder="粘贴 TOKEN（eyJ 开头）"></textarea>
+  <div class="row">
+    <button id="save">保存 TOKEN</button>
+    <button id="autoTok">自动获取 TOKEN</button>
+    <span id="tokMsg" class="hint"></span>
+  </div>
+
+  <hr>
+
+  <div class="sec">① 拉取条件</div>
+  <label for="pullDate">日期（选「完成」时按这天的完成时间 finishTime 筛；默认今天）</label>
+  <input id="pullDate" type="date">
+  <label for="modeSel">拉取内容</label>
+  <select id="modeSel">
+    <option value="zj">质检中（全部，不过滤日期）</option>
+    <option value="done">完成（所选日期完成：通过 / 通过含告警 / 不通过）</option>
+    <option value="all">全部状态（不过滤，最慢）</option>
+  </select>
+  <div class="row">
+    <button id="pull" class="primary">拉取</button>
+    <span id="pullMsg" class="hint"></span>
+  </div>
+  <div id="msg"></div>
+
+  <div id="pulled" hidden>
+    <div id="summary"></div>
+    <hr>
+    <div class="sec">② 只要哪些数据（按质检状态细化，默认全选）</div>
+    <div id="statusFilter" class="opts"></div>
+    <hr>
+    <div class="sec">③ 导出格式与列</div>
+    <div class="opts" id="fmtOpts">
+      <label><input type="radio" name="fmt" value="xlsx" checked>Excel 表格（.xlsx，链接可点）</label>
+      <label><input type="radio" name="fmt" value="csv">CSV（逗号分隔，带 BOM，Excel 可直接打开）</label>
+      <label><input type="radio" name="fmt" value="tsv">TXT · 制表符分隔（.tsv，可直接粘贴进表格）</label>
+      <label><input type="radio" name="fmt" value="md">Markdown 表格（.md）</label>
+      <label><input type="radio" name="fmt" value="names">TXT · 数据集名称清单（一行一个）</label>
+      <label><input type="radio" name="fmt" value="json">JSON（全部字段）</label>
+    </div>
+    <div id="colBox" class="pad">
+      <label>Excel 只要这些列（取消勾选 = 不要这列）：</label>
+      <div id="cols" class="opts"></div>
+      <label for="ledgerDate">台账日期（Excel 的 A 列，选填；留空则 A 列留空）</label>
+      <input id="ledgerDate" type="date">
+    </div>
+    <div id="preview"></div>
+    <div class="row">
+      <button id="dl" class="primary">确定下载</button>
+      <span id="dlMsg" class="hint"></span>
+    </div>
+  </div>
+
+  <script src="xlsx-lite.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
