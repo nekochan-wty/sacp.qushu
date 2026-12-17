@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.3.0";
+  const VERSION = "2.3.1";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -75,6 +75,8 @@
   const $ = id => document.getElementById(id);
   let SCOPED = null;       // 按 ① 条件过滤后的基础集合（未按②状态细化）
   let MODE = "";
+  let TIME_FROM = "";      // 时段筛选 HH:MM（空 = 不限）
+  let TIME_TO = "";
   let PULL_DATE = "";      // ①里选的日期 YYYY-MM-DD
   let STATUSES = [];       // SCOPED 中出现过的状态码
   let cur = null;          // 当前导出 { list, tag, desc }
@@ -94,6 +96,21 @@
     const p = String(s || "").split(/[-\/]/).map(Number);
     if (p.length !== 3 || p.some(isNaN)) return null;
     return new Date(p[0], p[1] - 1, p[2]);
+  };
+  // 时间段 HH:MM → 当天第几分钟；withinTime(t, 起, 止) 判断时间戳的本地时:分是否在 [起, 止] 内（含两端）
+  const parseHM = s => {
+    const m = /^(\d{1,2}):(\d{2})/.exec(String(s || "").trim());
+    if (!m) return null;
+    const h = Number(m[1]), mi = Number(m[2]);
+    if (h > 23 || mi > 59) return null;
+    return h * 60 + mi;
+  };
+  const withinTime = (t, fromMin, toMin) => {
+    if (fromMin == null && toMin == null) return true;
+    if (t == null || t === "") return false;
+    const d = new Date(Number(t));
+    const mm = d.getHours() * 60 + d.getMinutes();
+    return mm >= (fromMin == null ? 0 : fromMin) && mm <= (toMin == null ? 1439 : toMin);
   };
 
   const BASE_BODY = {
@@ -228,6 +245,10 @@
     if (MODE === "zj") { tag = "st1_all"; desc = "质检中 · 全部（不过滤日期）"; }
     else if (MODE === "done") { tag = "done_" + PULL_DATE.replace(/-/g, "-"); desc = `完成 ${PULL_DATE}`; }
     else { tag = "all"; desc = "全部状态"; }
+    if (TIME_FROM || TIME_TO) {
+      tag += "_t" + (TIME_FROM || "00:00").replace(":", "") + "-" + (TIME_TO || "23:59").replace(":", "");
+      desc += ` · 时段 ${TIME_FROM || "00:00"}–${TIME_TO || "23:59"}`;
+    }
     if (!full) { tag += "_s" + [...st].sort().join(""); desc += ` · 仅 ${[...st].sort().map(s => CFG.statusDesc[s] || s).join("/")}`; }
 
     const sub = count(list, statusKey);
@@ -336,6 +357,14 @@
     const mode = $("modeSel").value;
     const pdate = $("pullDate").value;
     if (mode === "done" && !parseDay(pdate)) { setMsg("请先选日期（「完成」按这天的 finishTime 筛）", "err"); return; }
+    const tFrom = ($("timeFrom") && $("timeFrom").value) || "";
+    const tTo = ($("timeTo") && $("timeTo").value) || "";
+    const fromMin = tFrom ? parseHM(tFrom) : null;
+    const toMin = tTo ? parseHM(tTo) : null;
+    if ((tFrom && fromMin == null) || (tTo && toMin == null)) { setMsg("时间段格式不对，应为 HH:MM", "err"); return; }
+    if (fromMin != null && toMin != null && fromMin > toMin) { setMsg("开始时间不能晚于结束时间", "err"); return; }
+    const hasRange = fromMin != null || toMin != null;
+    const rangeText = hasRange ? ` · 时段 ${tFrom || "00:00"}–${tTo || "23:59"}` : "";
     $("token").value = token;
     extSend("sacp-save-token", { token }).catch(() => {});
     $("pull").disabled = true;
@@ -350,18 +379,21 @@
       let summaryNote = "";
       if (mode === "zj") {
         all = all.filter(x => Number(x.qualityStatus) === 1);
-        scoped = all;
-        summaryNote = `质检中 · 全部（不过滤日期）：${all.length} 条`;
+        scoped = all.filter(x => withinTime(x.claimTime, fromMin, toMin));
+        summaryNote = `质检中 · 全部（不过滤日期）${rangeText}（按领取时间 claimTime）：${scoped.length} 条`;
       } else if (mode === "done") {
         all = all.filter(x => [2, 3, 6].includes(Number(x.qualityStatus)));
-        scoped = all.filter(x => x.finishTime != null && x.finishTime >= dayStart(dd) && x.finishTime <= dayEnd(dd));
-        summaryNote = `按完成日期 ${pdate} 拉取（updateTime 倒序，翻 ${res.pagesFetched} 页${res.earlyStopped ? "后早停" : ""}，共取回 ${all.length} 条）→ ${pdate} 完成 ${scoped.length} 条（finishTime 在这天；通过/通过含告警/不通过/状态空 都算）`;
+        scoped = all.filter(x => x.finishTime != null && x.finishTime >= dayStart(dd) && x.finishTime <= dayEnd(dd))
+                    .filter(x => withinTime(x.finishTime, fromMin, toMin));
+        summaryNote = `按完成日期 ${pdate}${rangeText} 拉取（updateTime 倒序，翻 ${res.pagesFetched} 页${res.earlyStopped ? "后早停" : ""}，共取回 ${all.length} 条）→ ${pdate} 完成 ${scoped.length} 条（finishTime 在这天；通过/通过含告警/不通过/状态空 都算）`;
       } else {
-        scoped = all;
-        summaryNote = `全部状态（不过滤）：${all.length} 条`;
+        scoped = all.filter(x => withinTime(x.finishTime != null ? x.finishTime : x.claimTime, fromMin, toMin));
+        summaryNote = `全部状态（不过滤）${rangeText}：${scoped.length} 条`;
       }
       MODE = mode;
       PULL_DATE = pdate;
+      TIME_FROM = hasRange ? (tFrom || "00:00") : "";
+      TIME_TO = hasRange ? (tTo || "23:59") : "";
       SCOPED = scoped;
       STATUSES = Array.from(new Set(scoped.map(x => Number(x.qualityStatus)))).sort((a, b) => a - b);
       const sm = count(scoped, statusKey);
