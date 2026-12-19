@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.3.4";
+  const VERSION = "2.3.5";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -80,8 +80,8 @@
   let TIME_FROM = "";      // 时段筛选 HH:MM（空 = 不限）
   let TIME_TO = "";
   let PULL_DATE = "";      // ①里选的日期 YYYY-MM-DD
+  let PULL_LIMIT = 0;      // ①里填的数量上限（0 = 不限）
   let STATUSES = [];       // SCOPED 中出现过的状态码
-  let PICK = null;         // 可选数据下载：null = 全选；Set = 勾选的记录 key
   let cur = null;          // 当前导出 { list, tag, desc }
 
   const pad = n => String(n).padStart(2, "0");
@@ -184,16 +184,35 @@
   // 拉取分页。接口列表是 updateTime 倒序（实测 6321/6321 有序），
 // 传了 stopBefore（某天 00:00 的毫秒时间戳）时，翻到某页最后一条 updateTime < stopBefore 就早停：
 // 后面的记录 updateTime 更早，finishTime 不可能落在目标日期，不用再翻。
-// 返回 { list, pagesFetched, total, earlyStopped }
-  async function pullAll(token, statusList, stopBefore) {
+// opts.maxCount: 只要前 N 条 → 手机满足条件的记录数，凑够 N 条就停止翻页（不多拉）
+// opts.isMatch(x): 判断记录是否符合当前拉取条件（日期/时段/状态）
+// 返回 { list, pagesFetched, total, earlyStopped, cutByCount }
+  async function pullAll(token, statusList, stopBefore, opts) {
+    const maxCount = (opts && opts.maxCount) || 0;
+    const isMatch = (opts && opts.isMatch) || null;
+    const seenM = new Set();
+    let matched = 0;
+    const countMatch = (lst) => {
+      if (!maxCount || !isMatch) return;
+      for (const x of lst) {
+        const k = x.id != null ? x.id : x.datasetId;
+        if (seenM.has(k)) continue;
+        if (isMatch(x)) { seenM.add(k); matched++; }
+      }
+    };
     const d0 = await pullPage(token, 1, statusList);
     const total = d0.total != null ? d0.total : null;
     const pages = d0.pages ? Number(d0.pages) : (total != null ? Math.ceil(total / (CFG.pageSize || DEFAULT_CONFIG.pageSize)) : 1);
     const all = (d0.list || []).slice();
     let pagesFetched = 1;
     let earlyStopped = false;
+    let cutByCount = false;
+    countMatch(all);
     const lastUpd = (lst) => lst.length ? Number(lst[lst.length - 1].updateTime) : NaN;
-    if (stopBefore != null && all.length && lastUpd(all) < stopBefore) {
+    if (maxCount && matched >= maxCount) {
+      cutByCount = true;
+      if (pages > 1) earlyStopped = true;
+    } else if (stopBefore != null && all.length && lastUpd(all) < stopBefore) {
       earlyStopped = pages > 1;
     } else {
       for (let p = 2; p <= pages; p++) {
@@ -201,14 +220,16 @@
         const lst = (await pullPage(token, p, statusList)).list || [];
         if (!lst.length) break;
         all.push(...lst);
+        countMatch(lst);
         pagesFetched = p;
+        if (maxCount && matched >= maxCount) { cutByCount = true; if (p < pages) earlyStopped = true; break; }
         if (stopBefore != null && lastUpd(lst) < stopBefore) { earlyStopped = p < pages; break; }
       }
     }
-    if (!earlyStopped && total != null && all.length < total) {
+    if (!cutByCount && !earlyStopped && total != null && all.length < total) {
       setMsg(`⚠️ 只拉到 ${all.length} / ${total} 条，分页可能没取全`, "err");
     }
-    return { list: all, pagesFetched, total, earlyStopped };
+    return { list: all, pagesFetched, total, earlyStopped, cutByCount };
   }
 
   function statusTable(map) {
@@ -237,56 +258,23 @@
     return ledgerCols().filter(c => set.has(c.key));
   }
 
-  // ② 状态勾选后的数据 → 再按数量上限截取（接口按 updateTime 倒序，取前 N 条）
+  // ② 按质检状态细化
   function statusFilteredList() {
     const st = checkedStatuses();
     return (SCOPED || []).filter(x => st.includes(Number(x.qualityStatus)));
   }
+  // ① 数量上限输入值（>0 才生效）
   function limitCount() {
     const el = $("limitNum");
     const v = el ? parseInt(el.value, 10) : NaN;
     return (v > 0) ? v : 0;
-  }
-  function limitedList() {
-    const base = statusFilteredList();
-    const n = limitCount();
-    return n && base.length > n ? base.slice(0, n) : base;
-  }
-  const recordKey = x => String(x.id != null ? x.id : x.datasetId);
-  function readPickedFromDom() {
-    const set = new Set();
-    document.querySelectorAll('#dataPick input[name="pick"]:checked').forEach(i => set.add(String(i.value)));
-    return set;
-  }
-  // 渲染「可选数据下载」勾选列表（默认全选）
-  function renderPickList() {
-    const box = $("pickBox");
-    const el = $("dataPick");
-    if (!el || !box) return;
-    const list = limitedList();
-    if (!list.length) {
-      box.hidden = true;
-      el.innerHTML = "";
-      return;
-    }
-    box.hidden = false;
-    el.innerHTML = list.map((x, i) => {
-      const k = recordKey(x);
-      const t = x.finishTime ? fmtTime(x.finishTime) : "";
-      return `<label style="display:flex;gap:6px;align-items:flex-start;margin:2px 0;font-size:12px;color:#1f2329;cursor:pointer"><input type="checkbox" name="pick" value="${esc(k)}" checked><span>${i + 1}. ${esc(x.datasetName || "")} <span style="color:#8a8f99">[${esc(statusTextOf(x))}]${t ? " " + esc(t) : ""}</span></span></label>`;
-    }).join("");
-    const pm = $("pickMsg");
-    if (pm) pm.textContent = `已选 ${list.length} / ${list.length} 条`;
   }
 
   // ---------- 预览 + 当前导出对象 ----------
   function renderPreview() {
     cur = null;
     if (!SCOPED) return;
-    const base = statusFilteredList();
-    const n = limitCount();
-    const limited = n && base.length > n ? base.slice(0, n) : base;
-    const list = PICK ? limited.filter(x => PICK.has(recordKey(x))) : limited.slice();
+    const list = statusFilteredList();
     const fmt = currentFmt();
     const st = checkedStatuses();
     const full = STATUSES.every(s => st.includes(s));
@@ -300,23 +288,15 @@
       tag += "_t" + (TIME_FROM || "00:00").replace(":", "") + "-" + (TIME_TO || "23:59").replace(":", "");
       desc += ` · 时段 ${TIME_FROM || "00:00"}–${TIME_TO || "23:59"}`;
     }
-    if (n && base.length > n) { tag += "_n" + n; desc += ` · 前${n}条`; }
+    if (PULL_LIMIT > 0) { tag += "_n" + PULL_LIMIT; desc += ` · 前${PULL_LIMIT}条`; }
     if (!full) { tag += "_s" + [...st].sort().join(""); desc += ` · 仅 ${[...st].sort().map(s => CFG.statusDesc[s] || s).join("/")}`; }
 
     const sub = count(list, statusKey);
     const lines = [`<b>【${esc(desc)}】共 ${list.length} 条</b>`];
     Object.entries(sub).forEach(([k, v]) => lines.push(`  ${esc(k)}：${v} 条`));
-    if (n && base.length > n) lines.push(`数量上限：前 ${n} 条（筛选后共 ${base.length} 条）`);
-    if (PICK && list.length !== limited.length) lines.push(`可选数据：已勾选 ${list.length} / ${limited.length} 条`);
 
-    if (!base.length) {
-      lines.push("没有数据可导出");
-      $("preview").innerHTML = lines.join("\n");
-      $("dl").disabled = true; $("dlMsg").textContent = "";
-      return;
-    }
     if (!list.length) {
-      lines.push("⚠️ 没有勾选任何数据，请在「可选数据下载」里勾选要导出的记录");
+      lines.push("没有数据可导出");
       $("preview").innerHTML = lines.join("\n");
       $("dl").disabled = true; $("dlMsg").textContent = "";
       return;
@@ -446,37 +426,48 @@
       const dd = modes.includes("done") ? parseDay(pdate) : null;
       // 只有「只勾了完成」才用日期做早停；混选质检中/待复检（不限日期）必须全量翻完，否则会漏掉更早的记录
       const earlyStop = modes.length === 1 && modes[0] === "done";
-      const res = await pullAll(token, statusList, earlyStop && dd ? dayStart(dd) : null);
+      const mStart = dd ? dayStart(dd) : 0, mEnd = dd ? dayEnd(dd) : 0;
+      const matchAll = x => withinTime(x.finishTime != null ? x.finishTime : x.claimTime, fromMin, toMin);
+      const matchDone = x => [2, 3, 6].includes(Number(x.qualityStatus)) && x.finishTime != null && x.finishTime >= mStart && x.finishTime <= mEnd && withinTime(x.finishTime, fromMin, toMin);
+      const matchZj = x => Number(x.qualityStatus) === 1 && withinTime(x.claimTime, fromMin, toMin);
+      const matchFj = x => Number(x.qualityStatus) === 4 && withinTime(x.claimTime, fromMin, toMin);
+      const isMatch = modes.includes("all") ? matchAll : x => (modes.includes("done") && matchDone(x)) || (modes.includes("zj") && matchZj(x)) || (modes.includes("fj") && matchFj(x));
+      const maxCount = limitCount();
+      const res = await pullAll(token, statusList, earlyStop && dd ? dayStart(dd) : null, { maxCount, isMatch });
       const all = res.list;
       const scoped = [];
       const seen = new Set();
       const add = (arr) => { for (const x of arr) { const k = x.id != null ? x.id : x.datasetId; if (!seen.has(k)) { seen.add(k); scoped.push(x); } } };
       const notes = [];
       if (modes.includes("all")) {
-        const arr = all.filter(x => withinTime(x.finishTime != null ? x.finishTime : x.claimTime, fromMin, toMin));
+        const arr = all.filter(matchAll);
         add(arr);
         notes.push(`全部状态${rangeText}：${arr.length} 条`);
       } else {
         if (modes.includes("done")) {
-          const arr = all.filter(x => [2, 3, 6].includes(Number(x.qualityStatus)) && x.finishTime != null && x.finishTime >= dayStart(dd) && x.finishTime <= dayEnd(dd) && withinTime(x.finishTime, fromMin, toMin));
+          const arr = all.filter(matchDone);
           add(arr);
           notes.push(`完成 ${pdate}${rangeText}（finishTime 在这天）：${arr.length} 条`);
         }
         if (modes.includes("zj")) {
-          const arr = all.filter(x => Number(x.qualityStatus) === 1 && withinTime(x.claimTime, fromMin, toMin));
+          const arr = all.filter(matchZj);
           add(arr);
           notes.push(`质检中（全部，按领取时间）${rangeText}：${arr.length} 条`);
         }
         if (modes.includes("fj")) {
-          const arr = all.filter(x => Number(x.qualityStatus) === 4 && withinTime(x.claimTime, fromMin, toMin));
+          const arr = all.filter(matchFj);
           add(arr);
           notes.push(`待复检（全部，按领取时间）${rangeText}：${arr.length} 条`);
         }
       }
-      const head = `服务端状态=${statusList ? JSON.stringify(statusList) : "全部"}，updateTime 倒序翻 ${res.pagesFetched} 页${res.earlyStopped ? "后早停" : ""}，共取回 ${all.length} 条`;
+      const matchedTotal = scoped.length;
+      if (maxCount && scoped.length > maxCount) scoped.length = maxCount;
+      const limitNote = maxCount ? `；数量上限前 ${maxCount} 条（符合条件共 ${matchedTotal} 条，${res.cutByCount ? "凑够即停未多翻" : "已拉完"}）` : "";
+      const head = `服务端状态=${statusList ? JSON.stringify(statusList) : "全部"}，updateTime 倒序翻 ${res.pagesFetched} 页${res.earlyStopped ? (res.cutByCount ? "凑够数量后早停" : "后早停") : ""}，共取回 ${all.length} 条${limitNote}`;
       const summaryNote = `${notes.join(" ｜ ")}　（${head}）`;
       MODES = modes;
       PULL_DATE = pdate;
+      PULL_LIMIT = maxCount;
       TIME_FROM = hasRange ? (tFrom || "00:00") : "";
       TIME_TO = hasRange ? (tTo || "23:59") : "";
       SCOPED = scoped;
@@ -485,10 +476,7 @@
       $("summary").innerHTML = `<div><b>${esc(summaryNote)}</b></div>` + (scoped.length ? statusTable(sm) : "");
       $("pullMsg").textContent = `完成（${scoped.length} 条）`;
       $("pulled").hidden = false;
-      if ($("limitNum")) $("limitNum").value = "";
-      PICK = null;
       renderStatusFilter();
-      renderPickList();
       renderPreview();
     } catch (e) {
       setMsg("运行失败：" + (e && e.message ? e.message : e), "err");
@@ -498,27 +486,7 @@
     }
   });
 
-  // ② 状态细化 / 数量上限变化 → 重置「可选数据下载」并刷新
-  $("statusFilter").addEventListener("change", () => { PICK = null; renderPickList(); renderPreview(); });
-  if ($("limitNum")) $("limitNum").addEventListener("input", () => { PICK = null; renderPickList(); renderPreview(); });
-  if ($("dataPick")) $("dataPick").addEventListener("change", () => {
-    PICK = readPickedFromDom();
-    const pm = $("pickMsg");
-    if (pm) { const lim = limitedList(); pm.textContent = `已选 ${PICK.size} / ${lim.length} 条`; }
-    renderPreview();
-  });
-  if ($("pickAll")) $("pickAll").addEventListener("click", () => {
-    document.querySelectorAll('#dataPick input[name="pick"]').forEach(i => i.checked = true);
-    PICK = null;
-    const pm = $("pickMsg"); if (pm) { const lim = limitedList(); pm.textContent = `已选 ${lim.length} / ${lim.length} 条`; }
-    renderPreview();
-  });
-  if ($("pickNone")) $("pickNone").addEventListener("click", () => {
-    document.querySelectorAll('#dataPick input[name="pick"]').forEach(i => i.checked = false);
-    PICK = new Set();
-    const pm = $("pickMsg"); if (pm) pm.textContent = "已选 0 / " + limitedList().length + " 条";
-    renderPreview();
-  });
+  $("statusFilter").addEventListener("change", renderPreview);
   $("cols").addEventListener("change", renderPreview);
   $("ledgerDate").addEventListener("change", renderPreview);
   $("fmtOpts").addEventListener("change", () => {
