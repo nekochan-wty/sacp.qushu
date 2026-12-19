@@ -51,7 +51,8 @@
     defaultFmt: "xlsx",      // 打开弹窗默认选中的导出格式
     fontName: "Arial",       // 导出 xlsx 字体（腾讯文档默认字体）
     smallFontCols: ["taskTypeName", "version"], // 这些列导出统一用 9 号字
-    fontSizes: { date: 10, datasetName: 10, taskTypeName: 9, version: 9, qualityUserName: 9 }, // 按列指定导出字号（未列出的列 11 号）
+    fontSizes: { date: 10, datasetName: 10, taskTypeName: 9, version: 9, qualityUserName: 10 }, // 按列指定导出字号（未列出的列 11 号）
+    colAligns: { qualityUserName: "center" }, // 按列指定水平对齐（center 居中）
     latestVersion: "",       // 云端最新版本号；比本地大时弹窗提示「发现新版本」
     notice: "",              // 最新公告文案（打开弹窗提示）
     changelog: []            // 历史更新日志 [{ version, text }]，新的在前；「更新日志」按钮里全部展示
