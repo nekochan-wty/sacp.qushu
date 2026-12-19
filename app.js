@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.3.2";
+  const VERSION = "2.3.3";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -576,7 +576,7 @@
     else if (src === "cloud") msg = "云配置：已加载 ✓";
     else msg = "云配置加载失败，已用内置默认（" + String(src).replace(/^fail:/, "") + "）";
     if (CFG.latestVersion && curVer && verCmp(CFG.latestVersion, curVer) > 0) {
-      msg += ` ｜ 云端有新版 v${String(CFG.latestVersion).replace(/^v/i, "")}（本地 v${curVer}），请换新版扩展文件`;
+      msg += ` ｜ 云端已更新到 v${String(CFG.latestVersion).replace(/^v/i, "")}（当前页面 v${curVer}）：关掉弹窗再打开即生效`;
     }
     if (CFG.notice) msg += ` ｜ 公告：${CFG.notice}`;
     const el = $("cloudNote");
