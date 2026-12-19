@@ -34,7 +34,7 @@
 </style>
 </head>
 <body>
-  <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.3.2</span></h1>
+  <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.3.3</span></h1>
   <div id="cloudNote" class="hint" style="margin:0 0 4px;"></div>
 
   <label for="token">TOKEN（Bearer 后面那串，过期才换）</label>
@@ -98,7 +98,19 @@
     </div>
   </div>
 
-  <script src="xlsx-lite.js"></script>
-  <script src="app.js"></script>
+  <script>
+  // 给脚本加时间戳，避免浏览器缓存旧版 app.js / xlsx-lite.js
+  (function () {
+    var t = Date.now();
+    var s1 = document.createElement("script");
+    s1.src = "xlsx-lite.js?_t=" + t;
+    s1.onload = function () {
+      var s2 = document.createElement("script");
+      s2.src = "app.js?_t=" + t;
+      document.body.appendChild(s2);
+    };
+    document.body.appendChild(s1);
+  })();
+</script>
 </body>
 </html>
