@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.3.5";
+  const VERSION = "2.3.7";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -51,6 +51,7 @@
     defaultFmt: "xlsx",      // 打开弹窗默认选中的导出格式
     fontName: "Arial",       // 导出 xlsx 字体（腾讯文档默认字体）
     smallFontCols: ["taskTypeName", "version"], // 这些列导出统一用 9 号字
+    fontSizes: { date: 10, taskTypeName: 9, version: 9 }, // 按列指定导出字号（未列出的列 11 号）
     latestVersion: "",       // 云端最新版本号；比本地大时弹窗提示「发现新版本」
     notice: ""               // 公告文案，弹窗顶部显示
   };
@@ -548,9 +549,10 @@
           if (url) links[SacpXlsx.colName(t.linkColIdx + 1) + (i + 2)] = url;
         });
       }
+      const fsz = CFG.fontSizes || DEFAULT_CONFIG.fontSizes;
       const smallKeys = CFG.smallFontCols || DEFAULT_CONFIG.smallFontCols;
-      const smallCols = t.cols.map((c, i) => smallKeys.includes(c.key) ? i : -1).filter(i => i >= 0);
-      const u8 = SacpXlsx.build({ sheetName: "质检数据", headers: t.headers, rows: t.rows, hyperlinks: links, colWidths: t.cols.map(c => c.width), fontName: CFG.fontName || DEFAULT_CONFIG.fontName, smallCols });
+      const colFontSizes = t.cols.map(c => (fsz && fsz[c.key] != null) ? Number(fsz[c.key]) : (smallKeys.includes(c.key) ? 9 : 0));
+      const u8 = SacpXlsx.build({ sheetName: "质检数据", headers: t.headers, rows: t.rows, hyperlinks: links, colWidths: t.cols.map(c => c.width), fontName: CFG.fontName || DEFAULT_CONFIG.fontName, colFontSizes });
       const filename = `${base}.xlsx`;
       downloadBlob(new Blob([u8], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), filename, `已下载 ${filename}（${t.rows.length} 行）✓`);
       return;
@@ -594,6 +596,7 @@
       if (typeof j.defaultFmt === "string" && j.defaultFmt) merged.defaultFmt = j.defaultFmt;
       if (typeof j.fontName === "string" && j.fontName) merged.fontName = j.fontName;
       if (Array.isArray(j.smallFontCols)) merged.smallFontCols = j.smallFontCols;
+      if (j.fontSizes && typeof j.fontSizes === "object") merged.fontSizes = Object.assign({}, DEFAULT_CONFIG.fontSizes, j.fontSizes);
       merged.latestVersion = typeof j.latestVersion === "string" ? j.latestVersion : "";
       merged.notice = typeof j.notice === "string" ? j.notice : "";
       CFG = merged;
