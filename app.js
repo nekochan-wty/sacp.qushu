@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.3.7";
+  const VERSION = "2.3.8";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -364,12 +364,14 @@
     try {
       const r = await extSend("sacp-get-token");
       if (!r || !r.token) {
-        if (userClicked) $("tokMsg").textContent = "没找到 TOKEN：请先在浏览器打开并登录 sacp.seres.cn，或手动粘贴";
+        const detail = (r && r.error) ? String(r.error).replace(/^没找到有效 TOKEN，?/, "") : "请先在浏览器打开并登录 sacp.seres.cn，或手动粘贴";
+        if (userClicked) $("tokMsg").textContent = "自动获取失败：" + detail;
         return false;
       }
       $("token").value = r.token;
       const nm = tokenOwner(r.token);
-      $("tokMsg").textContent = `已自动${userClicked ? "获取" : "更新"} TOKEN（${nm || "已识别"}，来自${r.source || "页面"}）✓`;
+      const fromTxt = r.source === "已保存" ? "沿用已保存的" : `来自${r.source || "页面"}`;
+      $("tokMsg").textContent = `已自动${userClicked ? "获取" : "更新"} TOKEN（${nm || "已识别"}，${fromTxt}）✓`;
       renderPreview();
       return true;
     } catch (e) {
