@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.3.8";
+  const VERSION = "2.3.9";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -44,7 +44,7 @@
       { key: "datasetName", title: "数据集名称", width: 42 },
       { key: "taskTypeName", title: "任务类型", width: 26 },
       { key: "version", title: "版本", width: 8 },
-      { key: "link", title: "任务链接", width: 72 },
+      { key: "link", title: "任务链接", width: 17.86 },
       { key: "qualityUserName", title: "质检员", width: 12 },
       { key: "qualityStatusDesc", title: "质检状态", width: 14 }
     ],
@@ -53,7 +53,8 @@
     smallFontCols: ["taskTypeName", "version"], // 这些列导出统一用 9 号字
     fontSizes: { date: 10, taskTypeName: 9, version: 9 }, // 按列指定导出字号（未列出的列 11 号）
     latestVersion: "",       // 云端最新版本号；比本地大时弹窗提示「发现新版本」
-    notice: ""               // 公告文案，弹窗顶部显示
+    notice: "",              // 最新公告文案（打开弹窗提示）
+    changelog: []            // 历史更新日志 [{ version, text }]，新的在前；「更新日志」按钮里全部展示
   };
   let CFG = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
 
@@ -238,8 +239,8 @@
     return `<table class="st"><tr><th>质检状态</th><th>条数</th></tr>${rows}</table>`;
   }
 
-  const TABULAR = ["xlsx", "csv", "tsv", "md"];
-  const EXT = { xlsx: "xlsx", csv: "csv", json: "json", names: "names.txt", tsv: "tsv", md: "md" };
+  const TABULAR = ["xlsx", "csv", "txt", "md"];
+  const EXT = { xlsx: "xlsx", csv: "csv", json: "json", names: "txt", txt: "txt", md: "md" };
   // CSV / TSV / Markdown 单元格转义
   const csvCell = v => { const s = String(v == null ? "" : v); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const tsvCell = v => String(v == null ? "" : v).replace(/[\t\r\n]+/g, " ");
@@ -248,6 +249,20 @@
   function currentFmt() {
     const r = document.querySelector("input[name=fmt]:checked");
     return r ? r.value : "xlsx";
+  }
+  // 导出种类：TXT 再分「表格（制表符）」和「只要数据集名称（一行一个）」
+  function currentKind() {
+    const f = currentFmt();
+    if (f === "txt" && $("txtNames") && $("txtNames").checked) return "names";
+    return f;
+  }
+  // 让「TXT 只要数据集名称」只在选了 TXT 时出现（自动隐藏/显示）
+  function syncFmtSub() {
+    const f = currentFmt();
+    const row = $("txtNamesRow");
+    if (row) row.style.display = (f === "txt") ? "flex" : "none";
+    const box = $("colBox");
+    if (box) box.style.display = TABULAR.includes(currentKind()) ? "block" : "none";
   }
 
   function checkedStatuses() {
@@ -276,7 +291,7 @@
     cur = null;
     if (!SCOPED) return;
     const list = statusFilteredList();
-    const fmt = currentFmt();
+    const kind = currentKind();
     const st = checkedStatuses();
     const full = STATUSES.every(s => st.includes(s));
     let tagParts = [], descParts = [];
@@ -302,7 +317,7 @@
       $("dl").disabled = true; $("dlMsg").textContent = "";
       return;
     }
-    if (TABULAR.includes(fmt)) {
+    if (TABULAR.includes(kind)) {
       const cols = selectedCols();
       if (!cols.length) {
         lines.push("⚠️ 至少勾选一列");
@@ -312,15 +327,17 @@
       }
       const ld = $("ledgerDate").value;
       const ow = tokenOwner(getToken());
-      lines.push(`文件名：sacp_${esc(tag)}.${EXT[fmt]}`);
+      const fn = (kind === "txt") ? `sacp_${tag}_table.txt` : `sacp_${tag}.${EXT[kind]}`;
+      lines.push(`文件名：${esc(fn)}`);
+      if (kind === "txt") lines.push(`内容：制表符分隔表格（可直接粘贴进表格）`);
       lines.push(`列：${cols.map(c => c.title).join("、")}`);
       if (cols.some(c => c.key === "date")) lines.push(`A 列日期：${ld ? ld.replace(/-/g, "/") : "（留空）"}`);
       if (cols.some(c => c.key === "qualityUserName")) lines.push(`质检员列：${ow ? ow + "（按 TOKEN 本人）" : "按记录"}`);
       if (cols.some(c => c.key === "qualityStatusDesc")) lines.push(`质检状态列：完成类按台账文案（质检通过 / 质检不通过 / 通过含告警），质检中、待复检留空`);
       if (cols.some(c => c.key === "link")) lines.push(`链接列：完整 URL 文本（xlsx 在本地 Excel 可点；腾讯文档不支持粘贴超链接/公式，贴过去就是纯文本网址）`);
-    } else if (fmt === "names") {
+    } else if (kind === "names") {
       lines.push(`文件名：sacp_${esc(tag)}.${EXT.names}`);
-      lines.push(`内容：数据集名称，一行一个（B 列数据）`);
+      lines.push(`内容：只要数据集名称，一行一个（B 列数据）`);
     } else {
       lines.push(`文件名：sacp_${esc(tag)}.json`);
       lines.push(`内容：全部字段（不受列勾选影响）`);
@@ -489,11 +506,23 @@
     }
   });
 
+  // 拉取内容互斥：勾「全部状态」→ 其它取消；勾其它 → 「全部状态」取消
+  $("modeBox").addEventListener("change", (e) => {
+    const t = e.target;
+    if (!t || t.name !== "mode") return;
+    if (t.value === "all" && t.checked) {
+      document.querySelectorAll('#modeBox input[name="mode"]').forEach(i => { if (i.value !== "all") i.checked = false; });
+    } else if (t.value !== "all" && t.checked) {
+      const all = document.querySelector('#modeBox input[name="mode"][value="all"]');
+      if (all) all.checked = false;
+    }
+  });
+
   $("statusFilter").addEventListener("change", renderPreview);
   $("cols").addEventListener("change", renderPreview);
   $("ledgerDate").addEventListener("change", renderPreview);
   $("fmtOpts").addEventListener("change", () => {
-    $("colBox").style.display = TABULAR.includes(currentFmt()) ? "block" : "none";
+    syncFmtSub();
     renderPreview();
   });
 
@@ -511,18 +540,18 @@
 
   $("dl").addEventListener("click", () => {
     if (!cur) return;
-    const fmt = currentFmt();
+    const kind = currentKind();
     const base = `sacp_${cur.tag}`;
 
-    // TXT · 数据集名称清单
-    if (fmt === "names") {
+    // TXT · 只要数据集名称（一行一个）
+    if (kind === "names") {
       const txt = cur.list.map(x => x.datasetName || "").filter(Boolean).join("\r\n");
-      const filename = `${base}.names.txt`;
+      const filename = `${base}.txt`;
       downloadBlob(new Blob(["\ufeff" + txt], { type: "text/plain;charset=utf-8" }), filename, `已下载 ${filename}（${txt ? txt.split("\r\n").length : 0} 行）✓`);
       return;
     }
     // JSON（全部字段）
-    if (fmt === "json") {
+    if (kind === "json") {
       const out = cur.list.map(x => ({
         id: x.id, datasetId: x.datasetId, datasetName: x.datasetName,
         taskTypeCode: x.taskTypeCode, taskTypeName: x.taskTypeName, version: x.version,
@@ -538,10 +567,10 @@
       return;
     }
 
-    // 表格类：Excel / CSV / TSV / Markdown
+    // 表格类：Excel / CSV / TXT（制表符） / Markdown
     const t = buildTable();
     if (!t) return;
-    if (fmt === "xlsx") {
+    if (kind === "xlsx") {
       // E 列：Excel 里是真超链接（可点），显示文本为完整 URL；
       // 粘贴到腾讯文档后腾讯文档只保留文本（它不支持 HYPERLINK 公式也不接收超链接属性），会显示成纯文本 URL
       const links = {};
@@ -559,19 +588,19 @@
       downloadBlob(new Blob([u8], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), filename, `已下载 ${filename}（${t.rows.length} 行）✓`);
       return;
     }
-    if (fmt === "csv") {
+    if (kind === "csv") {
       const lines = [t.headers.map(csvCell).join(",")].concat(t.rows.map(r => r.map(csvCell).join(",")));
       const filename = `${base}.csv`;
       downloadBlob(new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }), filename, `已下载 ${filename}（${t.rows.length} 行）✓`);
       return;
     }
-    if (fmt === "tsv") {
+    if (kind === "txt") {
       const lines = [t.headers.map(tsvCell).join("\t")].concat(t.rows.map(r => r.map(tsvCell).join("\t")));
-      const filename = `${base}.tsv`;
-      downloadBlob(new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/tab-separated-values;charset=utf-8" }), filename, `已下载 ${filename}（${t.rows.length} 行）✓`);
+      const filename = `${base}_table.txt`;
+      downloadBlob(new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/plain;charset=utf-8" }), filename, `已下载 ${filename}（${t.rows.length} 行）✓`);
       return;
     }
-    if (fmt === "md") {
+    if (kind === "md") {
       const md = [`| ${t.headers.map(mdCell).join(" | ")} |`, `|${t.headers.map(() => " --- ").join("|")}|`]
         .concat(t.rows.map(r => `| ${r.map(mdCell).join(" | ")} |`)).join("\n");
       const filename = `${base}.md`;
@@ -601,6 +630,12 @@
       if (j.fontSizes && typeof j.fontSizes === "object") merged.fontSizes = Object.assign({}, DEFAULT_CONFIG.fontSizes, j.fontSizes);
       merged.latestVersion = typeof j.latestVersion === "string" ? j.latestVersion : "";
       merged.notice = typeof j.notice === "string" ? j.notice : "";
+      if (Array.isArray(j.changelog)) {
+        merged.changelog = j.changelog
+          .filter(x => x && typeof x === "object")
+          .map(x => ({ version: String(x.version || "").replace(/^v/i, ""), text: String(x.text || "") }))
+          .filter(x => x.text);
+      }
       CFG = merged;
       return "cloud";
     } catch (e) {
@@ -622,10 +657,12 @@
   // 把云配置应用到界面：默认导出格式、列勾选、顶部云配置提示 / 公告 / 新版本提示
   function applyConfigUI(src) {
     const fmt = String(CFG.defaultFmt || "xlsx").toLowerCase();
-    const radio = document.querySelector(`input[name=fmt][value="${fmt}"]`);
+    let fmtVal = (fmt === "tsv" || fmt === "names") ? "txt" : fmt;
+    const radio = document.querySelector(`input[name=fmt][value="${fmtVal}"]`);
     if (radio) radio.checked = true;
+    if (fmt === "names" && $("txtNames")) $("txtNames").checked = true;
     renderCols();
-    $("colBox").style.display = TABULAR.includes(currentFmt()) ? "block" : "none";
+    syncFmtSub();
 
     const curVer = VERSION;
     let msg = "";
@@ -645,19 +682,26 @@
   }
 
   const ACK_KEY = "sacp_notice_ack";
+  // 更新日志全文：有 changelog 就按版本倒序拼接（保留历史），否则退回单条 notice
+  function changelogText() {
+    const hist = Array.isArray(CFG.changelog) ? CFG.changelog : [];
+    if (hist.length) return hist.map(x => `【v${x.version}】${x.text}`).join("\n\n");
+    return CFG.notice || "";
+  }
   function showNotice(force) {
     const m = $("noticeModal"), body = $("noticeModalBody");
     if (!m || !body) return;
-    if (!CFG.notice) {
+    const latest = CFG.notice || (CFG.changelog && CFG.changelog[0] ? `【v${CFG.changelog[0].version}】${CFG.changelog[0].text}` : "");
+    if (!latest) {
       if (!force) return;
       body.textContent = "暂无更新日志";
       m.hidden = false;
       return;
     }
     if (!force) {
-      try { if (localStorage.getItem(ACK_KEY) === CFG.notice) return; } catch (e) {}
+      try { if (localStorage.getItem(ACK_KEY) === latest) return; } catch (e) {}
     }
-    body.textContent = CFG.notice;
+    body.textContent = force ? changelogText() : latest;
     m.hidden = false;
   }
   function hideNotice() {
@@ -665,7 +709,8 @@
     if (m) m.hidden = true;
   }
   $("noticeAck").addEventListener("click", () => {
-    try { if (CFG.notice) localStorage.setItem(ACK_KEY, CFG.notice); } catch (e) {}
+    const latest = CFG.notice || (CFG.changelog && CFG.changelog[0] ? `【v${CFG.changelog[0].version}】${CFG.changelog[0].text}` : "");
+    try { if (latest) localStorage.setItem(ACK_KEY, latest); } catch (e) {}
     hideNotice();
   });
   $("logBtn").addEventListener("click", () => showNotice(true));
