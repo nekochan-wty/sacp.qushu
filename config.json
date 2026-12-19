@@ -58,9 +58,13 @@
     "version": 9,
     "qualityUserName": 10
   },
-  "latestVersion": "2.4.0",
-  "notice": "作业懒懒散散的改了一点东西",
+  "latestVersion": "2.5.0",
+  "notice": "新增「池子直接领取」：选择池子类型、领取范围和数量后，自动跨页凑够并分批提交领取。",
   "changelog": [
+    {
+      "version": "2.5.0",
+      "text": "新增「池子直接领取（批量）」：支持预刷/标注数据集、待质检/全部可领范围，可指定领取数量，跨页自动凑够后每批 200 条提交领取。"
+    },
     {
       "version": "2.4.0",
       "text": "作业懒懒散散的改了一点东西（导出表格质检员名字改为 10 号并居中）。"
@@ -84,5 +88,12 @@
   ],
   "colAligns": {
     "qualityUserName": "center"
-  }
+  },
+  "claimApi": "https://sacp.seres.cn/gateway/sacp-label-train-server/api/data-quality-checks",
+  "claimListApis": {
+    "label": "https://sacp.seres.cn/gateway/sacp-label-train-server/api/datasets/page",
+    "preprocess": "https://sacp.seres.cn/gateway/sacp-label-train-server/api/prebrush/datasets/page"
+  },
+  "claimPageSize": 500,
+  "claimBatchSize": 200
 }
