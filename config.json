@@ -13,13 +13,14 @@
     { "key": "datasetName", "title": "数据集名称", "width": 42 },
     { "key": "taskTypeName", "title": "任务类型", "width": 26 },
     { "key": "version", "title": "版本", "width": 8 },
-    { "key": "link", "title": "任务链接", "width": 72 },
+    { "key": "link", "title": "任务链接", "width": 17.86 },
     { "key": "qualityUserName", "title": "质检员", "width": 12 },
     { "key": "qualityStatusDesc", "title": "质检状态", "width": 14 }
   ],
   "defaultFmt": "xlsx",
   "fontName": "Arial",
   "smallFontCols": ["taskTypeName", "version"],
-  "latestVersion": "2.3.5",
+  "fontSizes": { "date": 10, "taskTypeName": 9, "version": 9 },
+  "latestVersion": "2.3.7",
   "notice": "更新公告：修复日期不兼容问题。天气寒冷，各位请注意保暖！"
 }
