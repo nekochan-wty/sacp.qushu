@@ -115,15 +115,26 @@
     const fontName = opts.fontName || "Arial";
     const smallSet = new Set(opts.smallCols || []); // 兼容旧参数：这些列 9 号字
     const colCount = Math.max(headers.length, ...rows.map(r => r.length), 1);
-    // 每列字号：opts.colFontSizes[c]（0/空 = 默认 11 号）；再按出现的不同字号生成 font 和 cellXfs
-    const colSizes = [];
+    // 每列字号与对齐：opts.colFontSizes[c]（0/空 = 默认 11 号）；opts.colAligns[c]（如 "center"）
+    const colSizes = [], colAligns = [];
     for (let c = 0; c < colCount; c++) {
       let sz = opts.colFontSizes && opts.colFontSizes[c] ? Number(opts.colFontSizes[c]) : 0;
       if (!sz && smallSet.has(c)) sz = 9;
       colSizes.push(sz || 11);
+      colAligns.push((opts.colAligns && opts.colAligns[c]) ? String(opts.colAligns[c]) : "");
     }
     const extraSizes = Array.from(new Set(colSizes.filter(s => s !== 11))).sort((a, b) => a - b);
-    const styleOfCol = c => colSizes[c] === 11 ? 0 : 2 + extraSizes.indexOf(colSizes[c]);
+    // 按「字号+对齐」组合生成 cellXfs（"11|" 用默认样式 0；表头固定样式 1）
+    const comboKey = c => colSizes[c] + "|" + colAligns[c];
+    const combos = [];
+    for (let c = 0; c < colCount; c++) {
+      const k = comboKey(c);
+      if (k !== "11|" && !combos.includes(k)) combos.push(k);
+    }
+    const styleOfCol = c => {
+      const k = comboKey(c);
+      return k === "11|" ? 0 : 2 + combos.indexOf(k);
+    };
     const cellXml = (ref, val, style) => {
       // 公式单元格：{ f: "HYPERLINK(\"url\",\"url\")", v: "缓存显示值" }
       if (val && typeof val === "object" && val.f != null) {
@@ -183,14 +194,22 @@
       extraSizes.map(sz => `<font><sz val="${sz}"/><name val="${esc(fontName)}"/></font>`).join("");
     const xfsXml = `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
       `<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>` +
-      extraSizes.map((sz, i) => `<xf numFmtId="0" fontId="${2 + i}" fillId="0" borderId="0" xfId="0" applyFont="1"/>`).join("");
+      combos.map(k => {
+        const [szStr, align] = k.split("|");
+        const sz = Number(szStr);
+        const fontId = sz === 11 ? 0 : (2 + extraSizes.indexOf(sz));
+        const applyFont = sz === 11 ? "" : ` applyFont="1"`;
+        const al = align ? ` applyAlignment="1"` : "";
+        const alTag = align ? `<alignment horizontal="${esc(align)}" vertical="center"/>` : "";
+        return `<xf numFmtId="0" fontId="${fontId}" fillId="0" borderId="0" xfId="0"${applyFont}${al}>${alTag}</xf>`;
+      }).join("");
     const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
       `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
       `<fonts count="${2 + extraSizes.length}">${fontsXml}</fonts>` +
       `<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>` +
       `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
       `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-      `<cellXfs count="${2 + extraSizes.length}">${xfsXml}</cellXfs>` +
+      `<cellXfs count="${2 + combos.length}">${xfsXml}</cellXfs>` +
       `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
       `</styleSheet>`;
 
