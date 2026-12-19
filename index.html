@@ -34,7 +34,7 @@
 </style>
 </head>
 <body>
-  <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.3.3</span></h1>
+  <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.3.4</span></h1>
   <div id="cloudNote" class="hint" style="margin:0 0 4px;"></div>
 
   <label for="token">TOKEN（Bearer 后面那串，过期才换）</label>
@@ -75,6 +75,17 @@
     <hr>
     <div class="sec">② 只要哪些数据（按质检状态细化，默认全选）</div>
     <div id="statusFilter" class="opts"></div>
+    <label for="limitNum">数量上限（选填，只要前 N 条；留空 = 全部。例如拉了 400 条只要 100 条就填 100）</label>
+    <input id="limitNum" type="number" min="1" placeholder="例如 100" style="width:110px">
+    <div id="pickBox" hidden class="pad">
+      <label>可选数据下载（默认全选；取消勾选 = 不导出这条）</label>
+      <div class="row" style="margin-top:0">
+        <button id="pickAll" type="button">全选</button>
+        <button id="pickNone" type="button">全不选</button>
+        <span id="pickMsg" class="hint"></span>
+      </div>
+      <div id="dataPick" class="opts" style="max-height:170px;overflow:auto;border:1px solid #e5e6eb;border-radius:4px;padding:4px 8px;margin-top:4px;"></div>
+    </div>
     <hr>
     <div class="sec">③ 导出格式与列</div>
     <div class="opts" id="fmtOpts">
