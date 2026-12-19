@@ -9,18 +9,75 @@
     "6": "通过含告警"
   },
   "columns": [
-    { "key": "date", "title": "日期", "width": 12 },
-    { "key": "datasetName", "title": "数据集名称", "width": 42 },
-    { "key": "taskTypeName", "title": "任务类型", "width": 26 },
-    { "key": "version", "title": "版本", "width": 8 },
-    { "key": "link", "title": "任务链接", "width": 17.86 },
-    { "key": "qualityUserName", "title": "质检员", "width": 12 },
-    { "key": "qualityStatusDesc", "title": "质检状态", "width": 14 }
+    {
+      "key": "date",
+      "title": "日期",
+      "width": 12
+    },
+    {
+      "key": "datasetName",
+      "title": "数据集名称",
+      "width": 42
+    },
+    {
+      "key": "taskTypeName",
+      "title": "任务类型",
+      "width": 26
+    },
+    {
+      "key": "version",
+      "title": "版本",
+      "width": 8
+    },
+    {
+      "key": "link",
+      "title": "任务链接",
+      "width": 17.86
+    },
+    {
+      "key": "qualityUserName",
+      "title": "质检员",
+      "width": 12
+    },
+    {
+      "key": "qualityStatusDesc",
+      "title": "质检状态",
+      "width": 14
+    }
   ],
   "defaultFmt": "xlsx",
   "fontName": "Arial",
-  "smallFontCols": ["taskTypeName", "version"],
-  "fontSizes": { "date": 10, "taskTypeName": 9, "version": 9 },
-  "latestVersion": "2.3.8",
-  "notice": "更新公告：① 拉取条件新增数量上限（只要前 N 条，凑够即停不多拉）；② 导出表格修复日期不兼容问题，任务类型/版本 9 号、日期 10 号、任务链接列宽 130 像素。天气寒冷，各位请注意保暖！"
+  "smallFontCols": [
+    "taskTypeName",
+    "version"
+  ],
+  "fontSizes": {
+    "date": 10,
+    "taskTypeName": 9,
+    "version": 9
+  },
+  "latestVersion": "2.3.9",
+  "notice": "更新公告：① 拉取内容勾选「全部状态」会自动取消其它选项；② 更新日志保留历史，右上角「更新日志」可查看全部；③ TXT 合并为一个格式，勾选「只要数据集名称」即一行一个。天气寒冷，各位请注意保暖！",
+  "changelog": [
+    {
+      "version": "2.3.9",
+      "text": "拉取内容勾选「全部状态」自动取消其它选项；更新日志保留历史，右上角「更新日志」可查看全部；TXT 合并为一个格式，可勾选「只要数据集名称（一行一个）」。"
+    },
+    {
+      "version": "2.3.8",
+      "text": "自动获取 TOKEN 更稳：支持 IndexedDB 与双域名 Cookie 扫描，临时页面延长轮询，失败会显示具体原因（需同步更新扩展壳 v2.3.1 并重新加载扩展）。"
+    },
+    {
+      "version": "2.3.7",
+      "text": "导出表格修复日期不兼容问题，任务类型/版本 9 号、日期 10 号、任务链接列宽 130 像素；公告改为打开弹窗、右上角可查看更新日志。"
+    },
+    {
+      "version": "2.3.5",
+      "text": "拉取条件新增数量上限（只要前 N 条，凑够即停不多拉）；移除逐条勾选的可选数据下载。"
+    },
+    {
+      "version": "2.3.2",
+      "text": "新增「待复检」质检状态；拉取内容支持多选，服务端按所选状态合并过滤。"
+    }
+  ]
 }
