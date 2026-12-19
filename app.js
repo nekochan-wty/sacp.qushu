@@ -42,7 +42,7 @@
     columns: [
       { key: "date", title: "日期", width: 12 },
       { key: "datasetName", title: "数据集名称", width: 42 },
-      { key: "taskTypeName", title: "任务类型", width: 26 },
+      { key: "taskTypeName", title: "任务类型", width: 20.71 },
       { key: "version", title: "版本", width: 8 },
       { key: "link", title: "任务链接", width: 17.86 },
       { key: "qualityUserName", title: "质检员", width: 12 },
@@ -51,7 +51,8 @@
     defaultFmt: "xlsx",      // 打开弹窗默认选中的导出格式
     fontName: "Arial",       // 导出 xlsx 字体（腾讯文档默认字体）
     smallFontCols: ["taskTypeName", "version"], // 这些列导出统一用 9 号字
-    fontSizes: { date: 10, taskTypeName: 9, version: 9 }, // 按列指定导出字号（未列出的列 11 号）
+    fontSizes: { date: 10, datasetName: 9, taskTypeName: 9, version: 9 }, // 按列指定导出字号（未列出的列 11 号）
+    colAligns: { datasetName: "center" }, // 按列指定水平对齐（center 居中）
     latestVersion: "",       // 云端最新版本号；比本地大时弹窗提示「发现新版本」
     notice: "",              // 最新公告文案（打开弹窗提示）
     changelog: []            // 历史更新日志 [{ version, text }]，新的在前；「更新日志」按钮里全部展示
@@ -583,7 +584,9 @@
       const fsz = CFG.fontSizes || DEFAULT_CONFIG.fontSizes;
       const smallKeys = CFG.smallFontCols || DEFAULT_CONFIG.smallFontCols;
       const colFontSizes = t.cols.map(c => (fsz && fsz[c.key] != null) ? Number(fsz[c.key]) : (smallKeys.includes(c.key) ? 9 : 0));
-      const u8 = SacpXlsx.build({ sheetName: "质检数据", headers: t.headers, rows: t.rows, hyperlinks: links, colWidths: t.cols.map(c => c.width), fontName: CFG.fontName || DEFAULT_CONFIG.fontName, colFontSizes });
+      const al = CFG.colAligns || DEFAULT_CONFIG.colAligns;
+      const colAligns = t.cols.map(c => (al && al[c.key]) ? String(al[c.key]) : "");
+      const u8 = SacpXlsx.build({ sheetName: "质检数据", headers: t.headers, rows: t.rows, hyperlinks: links, colWidths: t.cols.map(c => c.width), fontName: CFG.fontName || DEFAULT_CONFIG.fontName, colFontSizes, colAligns });
       const filename = `${base}.xlsx`;
       downloadBlob(new Blob([u8], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), filename, `已下载 ${filename}（${t.rows.length} 行）✓`);
       return;
@@ -628,6 +631,7 @@
       if (typeof j.fontName === "string" && j.fontName) merged.fontName = j.fontName;
       if (Array.isArray(j.smallFontCols)) merged.smallFontCols = j.smallFontCols;
       if (j.fontSizes && typeof j.fontSizes === "object") merged.fontSizes = Object.assign({}, DEFAULT_CONFIG.fontSizes, j.fontSizes);
+      if (j.colAligns && typeof j.colAligns === "object") merged.colAligns = Object.assign({}, DEFAULT_CONFIG.colAligns, j.colAligns);
       merged.latestVersion = typeof j.latestVersion === "string" ? j.latestVersion : "";
       merged.notice = typeof j.notice === "string" ? j.notice : "";
       if (Array.isArray(j.changelog)) {
