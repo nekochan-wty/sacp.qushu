@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.3.1";
+  const VERSION = "2.3.2";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -38,7 +38,7 @@
   const DEFAULT_CONFIG = {
     api: "https://sacp.seres.cn/gateway/sacp-label-train-server/api/data-quality-checks/page",
     pageSize: 200,
-    statusDesc: { "1": "质检中", "2": "质检通过", "3": "质检不通过", "6": "通过含告警" },
+    statusDesc: { "1": "质检中", "2": "质检通过", "3": "质检不通过", "4": "待复检", "6": "通过含告警" },
     columns: [
       { key: "date", title: "日期", width: 12 },
       { key: "datasetName", title: "数据集名称", width: 42 },
@@ -56,7 +56,7 @@
 
   // 默认 TOKEN（在扩展里点「保存 TOKEN」后会改用你填的那串）
   const DEFAULT_TOKEN = ""; // 云端页面不内置 TOKEN（公开仓库不放令牌），靠扩展自动获取或手动粘贴
-  const MODE_STATUS = { zj: [1], done: [2, 3, 6], all: null };
+  const MODE_STATUS = { zj: [1], fj: [4], done: [2, 3, 6], all: null };
 
   // 台账列的取值规则（key → 取数函数）；列的顺序/标题/宽度/是否启用由 config.columns 决定
   const COL_GETTERS = {
@@ -74,7 +74,7 @@
 
   const $ = id => document.getElementById(id);
   let SCOPED = null;       // 按 ① 条件过滤后的基础集合（未按②状态细化）
-  let MODE = "";
+  let MODES = [];          // ① 拉取内容（可多选）：done / zj / fj / all
   let TIME_FROM = "";      // 时段筛选 HH:MM（空 = 不限）
   let TIME_TO = "";
   let PULL_DATE = "";      // ①里选的日期 YYYY-MM-DD
@@ -143,9 +143,10 @@
     return CFG.statusDesc[s] || x.qualityStatusDesc || "";
   }
 
-  // 导出台账的质检状态列：质检中（还没质检结果）留空；通过/通过含告警/不通过按实际填
+  // 导出台账的质检状态列：质检中（1）、待复检（4）还没出最终质检结果 → 留空；通过/通过含告警/不通过按实际填
   function ledgerStatusOf(x) {
-    return Number(x.qualityStatus) === 1 ? "" : statusTextOf(x);
+    const s = Number(x.qualityStatus);
+    return (s === 1 || s === 4) ? "" : statusTextOf(x);
   }
 
   function getToken() {
@@ -241,10 +242,12 @@
     const list = SCOPED.filter(x => st.includes(Number(x.qualityStatus)));
     const fmt = currentFmt();
     const full = STATUSES.every(s => st.includes(s));
-    let tag, desc;
-    if (MODE === "zj") { tag = "st1_all"; desc = "质检中 · 全部（不过滤日期）"; }
-    else if (MODE === "done") { tag = "done_" + PULL_DATE.replace(/-/g, "-"); desc = `完成 ${PULL_DATE}`; }
-    else { tag = "all"; desc = "全部状态"; }
+    let tagParts = [], descParts = [];
+    if (MODES.includes("done")) { tagParts.push("done_" + PULL_DATE); descParts.push(`完成 ${PULL_DATE}`); }
+    if (MODES.includes("zj")) { tagParts.push("st1"); descParts.push("质检中（全部）"); }
+    if (MODES.includes("fj")) { tagParts.push("st4"); descParts.push("待复检（全部）"); }
+    if (MODES.includes("all")) { tagParts.push("all"); descParts.push("全部状态"); }
+    let tag = tagParts.join("+") || "data", desc = descParts.join(" + ") || "";
     if (TIME_FROM || TIME_TO) {
       tag += "_t" + (TIME_FROM || "00:00").replace(":", "") + "-" + (TIME_TO || "23:59").replace(":", "");
       desc += ` · 时段 ${TIME_FROM || "00:00"}–${TIME_TO || "23:59"}`;
@@ -275,7 +278,7 @@
       lines.push(`列：${cols.map(c => c.title).join("、")}`);
       if (cols.some(c => c.key === "date")) lines.push(`A 列日期：${ld ? ld.replace(/-/g, "/") : "（留空）"}`);
       if (cols.some(c => c.key === "qualityUserName")) lines.push(`质检员列：${ow ? ow + "（按 TOKEN 本人）" : "按记录"}`);
-      if (cols.some(c => c.key === "qualityStatusDesc")) lines.push(`质检状态列：完成类按台账文案（质检通过 / 质检不通过 / 通过含告警），质检中留空`);
+      if (cols.some(c => c.key === "qualityStatusDesc")) lines.push(`质检状态列：完成类按台账文案（质检通过 / 质检不通过 / 通过含告警），质检中、待复检留空`);
       if (cols.some(c => c.key === "link")) lines.push(`链接列：完整 URL 文本（xlsx 在本地 Excel 可点；腾讯文档不支持粘贴超链接/公式，贴过去就是纯文本网址）`);
     } else if (fmt === "names") {
       lines.push(`文件名：sacp_${esc(tag)}.${EXT.names}`);
@@ -354,9 +357,10 @@
   $("pull").addEventListener("click", async () => {
     const token = getToken();
     if (!token) { setMsg("请先粘贴 TOKEN", "err"); return; }
-    const mode = $("modeSel").value;
+    const modes = Array.from(document.querySelectorAll('#modeBox input[name="mode"]:checked')).map(i => i.value);
+    if (!modes.length) { setMsg("请至少勾选一项「拉取内容」（完成 / 质检中 / 待复检 / 全部状态）", "err"); return; }
     const pdate = $("pullDate").value;
-    if (mode === "done" && !parseDay(pdate)) { setMsg("请先选日期（「完成」按这天的 finishTime 筛）", "err"); return; }
+    if (modes.includes("done") && !parseDay(pdate)) { setMsg("请先选日期（「完成」按这天的 finishTime 筛）", "err"); return; }
     const tFrom = ($("timeFrom") && $("timeFrom").value) || "";
     const tTo = ($("timeTo") && $("timeTo").value) || "";
     const fromMin = tFrom ? parseHM(tFrom) : null;
@@ -365,6 +369,16 @@
     if (fromMin != null && toMin != null && fromMin > toMin) { setMsg("开始时间不能晚于结束时间", "err"); return; }
     const hasRange = fromMin != null || toMin != null;
     const rangeText = hasRange ? ` · 时段 ${tFrom || "00:00"}–${tTo || "23:59"}` : "";
+
+    // 服务端状态列表：勾「全部状态」= 不过滤；否则把所选几类状态合并传服务端（多选）
+    let statusList;
+    if (modes.includes("all")) statusList = null;
+    else {
+      const set = new Set();
+      modes.forEach(m => (MODE_STATUS[m] || []).forEach(s => set.add(s)));
+      statusList = Array.from(set).sort((a, b) => a - b);
+    }
+
     $("token").value = token;
     extSend("sacp-save-token", { token }).catch(() => {});
     $("pull").disabled = true;
@@ -372,25 +386,39 @@
     $("pullMsg").textContent = "拉取中…";
     setMsg("");
     try {
-      const dd = mode === "done" ? parseDay(pdate) : null;
-      const res = await pullAll(token, MODE_STATUS[mode], dd ? dayStart(dd) : null);
-      let all = res.list;
-      let scoped = all;
-      let summaryNote = "";
-      if (mode === "zj") {
-        all = all.filter(x => Number(x.qualityStatus) === 1);
-        scoped = all.filter(x => withinTime(x.claimTime, fromMin, toMin));
-        summaryNote = `质检中 · 全部（不过滤日期）${rangeText}（按领取时间 claimTime）：${scoped.length} 条`;
-      } else if (mode === "done") {
-        all = all.filter(x => [2, 3, 6].includes(Number(x.qualityStatus)));
-        scoped = all.filter(x => x.finishTime != null && x.finishTime >= dayStart(dd) && x.finishTime <= dayEnd(dd))
-                    .filter(x => withinTime(x.finishTime, fromMin, toMin));
-        summaryNote = `按完成日期 ${pdate}${rangeText} 拉取（updateTime 倒序，翻 ${res.pagesFetched} 页${res.earlyStopped ? "后早停" : ""}，共取回 ${all.length} 条）→ ${pdate} 完成 ${scoped.length} 条（finishTime 在这天；通过/通过含告警/不通过/状态空 都算）`;
+      const dd = modes.includes("done") ? parseDay(pdate) : null;
+      // 只有「只勾了完成」才用日期做早停；混选质检中/待复检（不限日期）必须全量翻完，否则会漏掉更早的记录
+      const earlyStop = modes.length === 1 && modes[0] === "done";
+      const res = await pullAll(token, statusList, earlyStop && dd ? dayStart(dd) : null);
+      const all = res.list;
+      const scoped = [];
+      const seen = new Set();
+      const add = (arr) => { for (const x of arr) { const k = x.id != null ? x.id : x.datasetId; if (!seen.has(k)) { seen.add(k); scoped.push(x); } } };
+      const notes = [];
+      if (modes.includes("all")) {
+        const arr = all.filter(x => withinTime(x.finishTime != null ? x.finishTime : x.claimTime, fromMin, toMin));
+        add(arr);
+        notes.push(`全部状态${rangeText}：${arr.length} 条`);
       } else {
-        scoped = all.filter(x => withinTime(x.finishTime != null ? x.finishTime : x.claimTime, fromMin, toMin));
-        summaryNote = `全部状态（不过滤）${rangeText}：${scoped.length} 条`;
+        if (modes.includes("done")) {
+          const arr = all.filter(x => [2, 3, 6].includes(Number(x.qualityStatus)) && x.finishTime != null && x.finishTime >= dayStart(dd) && x.finishTime <= dayEnd(dd) && withinTime(x.finishTime, fromMin, toMin));
+          add(arr);
+          notes.push(`完成 ${pdate}${rangeText}（finishTime 在这天）：${arr.length} 条`);
+        }
+        if (modes.includes("zj")) {
+          const arr = all.filter(x => Number(x.qualityStatus) === 1 && withinTime(x.claimTime, fromMin, toMin));
+          add(arr);
+          notes.push(`质检中（全部，按领取时间）${rangeText}：${arr.length} 条`);
+        }
+        if (modes.includes("fj")) {
+          const arr = all.filter(x => Number(x.qualityStatus) === 4 && withinTime(x.claimTime, fromMin, toMin));
+          add(arr);
+          notes.push(`待复检（全部，按领取时间）${rangeText}：${arr.length} 条`);
+        }
       }
-      MODE = mode;
+      const head = `服务端状态=${statusList ? JSON.stringify(statusList) : "全部"}，updateTime 倒序翻 ${res.pagesFetched} 页${res.earlyStopped ? "后早停" : ""}，共取回 ${all.length} 条`;
+      const summaryNote = `${notes.join(" ｜ ")}　（${head}）`;
+      MODES = modes;
       PULL_DATE = pdate;
       TIME_FROM = hasRange ? (tFrom || "00:00") : "";
       TIME_TO = hasRange ? (tTo || "23:59") : "";
