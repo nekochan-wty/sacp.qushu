@@ -22,7 +22,7 @@
     {
       "key": "taskTypeName",
       "title": "任务类型",
-      "width": 26
+      "width": 20.71
     },
     {
       "key": "version",
@@ -37,7 +37,7 @@
     {
       "key": "qualityUserName",
       "title": "质检员",
-      "width": 12
+      "width": 12.14
     },
     {
       "key": "qualityStatusDesc",
@@ -53,8 +53,10 @@
   ],
   "fontSizes": {
     "date": 10,
+    "datasetName": 10,
     "taskTypeName": 9,
-    "version": 9
+    "version": 9,
+    "qualityUserName": 9
   },
   "latestVersion": "2.3.9",
   "notice": "更新公告：① 拉取内容勾选「全部状态」会自动取消其它选项；② 更新日志保留历史，右上角「更新日志」可查看全部；③ TXT 合并为一个格式，勾选「只要数据集名称」即一行一个。",
