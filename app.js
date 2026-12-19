@@ -641,8 +641,7 @@
     el.className = cls || "hint";
   }
   function claimTypeVal() {
-    const r = document.querySelector('#claimTypeBox input[name="claimType"]:checked');
-    return r ? r.value : "preprocess";
+    return "preprocess"; // 直接领取只针对预刷数据集
   }
   function claimScopeVal() {
     const r = document.querySelector('#claimScopeBox input[name="claimScope"]:checked');
@@ -792,7 +791,7 @@
     resetClaimConfirm();
     claimSetMsg("已取消", "");
   });
-  ["claimTypeBox", "claimScopeBox"].forEach(id => {
+  ["claimScopeBox"].forEach(id => {
     const el = $(id);
     if (!el) return;
     el.addEventListener("change", () => {
