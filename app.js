@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.3.3";
+  const VERSION = "2.3.4";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -49,6 +49,8 @@
       { key: "qualityStatusDesc", title: "质检状态", width: 14 }
     ],
     defaultFmt: "xlsx",      // 打开弹窗默认选中的导出格式
+    fontName: "Arial",       // 导出 xlsx 字体（腾讯文档默认字体）
+    smallFontCols: ["taskTypeName", "version"], // 这些列导出统一用 9 号字
     latestVersion: "",       // 云端最新版本号；比本地大时弹窗提示「发现新版本」
     notice: ""               // 公告文案，弹窗顶部显示
   };
@@ -79,6 +81,7 @@
   let TIME_TO = "";
   let PULL_DATE = "";      // ①里选的日期 YYYY-MM-DD
   let STATUSES = [];       // SCOPED 中出现过的状态码
+  let PICK = null;         // 可选数据下载：null = 全选；Set = 勾选的记录 key
   let cur = null;          // 当前导出 { list, tag, desc }
 
   const pad = n => String(n).padStart(2, "0");
@@ -234,13 +237,58 @@
     return ledgerCols().filter(c => set.has(c.key));
   }
 
+  // ② 状态勾选后的数据 → 再按数量上限截取（接口按 updateTime 倒序，取前 N 条）
+  function statusFilteredList() {
+    const st = checkedStatuses();
+    return (SCOPED || []).filter(x => st.includes(Number(x.qualityStatus)));
+  }
+  function limitCount() {
+    const el = $("limitNum");
+    const v = el ? parseInt(el.value, 10) : NaN;
+    return (v > 0) ? v : 0;
+  }
+  function limitedList() {
+    const base = statusFilteredList();
+    const n = limitCount();
+    return n && base.length > n ? base.slice(0, n) : base;
+  }
+  const recordKey = x => String(x.id != null ? x.id : x.datasetId);
+  function readPickedFromDom() {
+    const set = new Set();
+    document.querySelectorAll('#dataPick input[name="pick"]:checked').forEach(i => set.add(String(i.value)));
+    return set;
+  }
+  // 渲染「可选数据下载」勾选列表（默认全选）
+  function renderPickList() {
+    const box = $("pickBox");
+    const el = $("dataPick");
+    if (!el || !box) return;
+    const list = limitedList();
+    if (!list.length) {
+      box.hidden = true;
+      el.innerHTML = "";
+      return;
+    }
+    box.hidden = false;
+    el.innerHTML = list.map((x, i) => {
+      const k = recordKey(x);
+      const t = x.finishTime ? fmtTime(x.finishTime) : "";
+      return `<label style="display:flex;gap:6px;align-items:flex-start;margin:2px 0;font-size:12px;color:#1f2329;cursor:pointer"><input type="checkbox" name="pick" value="${esc(k)}" checked><span>${i + 1}. ${esc(x.datasetName || "")} <span style="color:#8a8f99">[${esc(statusTextOf(x))}]${t ? " " + esc(t) : ""}</span></span></label>`;
+    }).join("");
+    const pm = $("pickMsg");
+    if (pm) pm.textContent = `已选 ${list.length} / ${list.length} 条`;
+  }
+
   // ---------- 预览 + 当前导出对象 ----------
   function renderPreview() {
     cur = null;
     if (!SCOPED) return;
-    const st = checkedStatuses();
-    const list = SCOPED.filter(x => st.includes(Number(x.qualityStatus)));
+    const base = statusFilteredList();
+    const n = limitCount();
+    const limited = n && base.length > n ? base.slice(0, n) : base;
+    const list = PICK ? limited.filter(x => PICK.has(recordKey(x))) : limited.slice();
     const fmt = currentFmt();
+    const st = checkedStatuses();
     const full = STATUSES.every(s => st.includes(s));
     let tagParts = [], descParts = [];
     if (MODES.includes("done")) { tagParts.push("done_" + PULL_DATE); descParts.push(`完成 ${PULL_DATE}`); }
@@ -252,14 +300,23 @@
       tag += "_t" + (TIME_FROM || "00:00").replace(":", "") + "-" + (TIME_TO || "23:59").replace(":", "");
       desc += ` · 时段 ${TIME_FROM || "00:00"}–${TIME_TO || "23:59"}`;
     }
+    if (n && base.length > n) { tag += "_n" + n; desc += ` · 前${n}条`; }
     if (!full) { tag += "_s" + [...st].sort().join(""); desc += ` · 仅 ${[...st].sort().map(s => CFG.statusDesc[s] || s).join("/")}`; }
 
     const sub = count(list, statusKey);
     const lines = [`<b>【${esc(desc)}】共 ${list.length} 条</b>`];
     Object.entries(sub).forEach(([k, v]) => lines.push(`  ${esc(k)}：${v} 条`));
+    if (n && base.length > n) lines.push(`数量上限：前 ${n} 条（筛选后共 ${base.length} 条）`);
+    if (PICK && list.length !== limited.length) lines.push(`可选数据：已勾选 ${list.length} / ${limited.length} 条`);
 
-    if (!list.length) {
+    if (!base.length) {
       lines.push("没有数据可导出");
+      $("preview").innerHTML = lines.join("\n");
+      $("dl").disabled = true; $("dlMsg").textContent = "";
+      return;
+    }
+    if (!list.length) {
+      lines.push("⚠️ 没有勾选任何数据，请在「可选数据下载」里勾选要导出的记录");
       $("preview").innerHTML = lines.join("\n");
       $("dl").disabled = true; $("dlMsg").textContent = "";
       return;
@@ -428,7 +485,10 @@
       $("summary").innerHTML = `<div><b>${esc(summaryNote)}</b></div>` + (scoped.length ? statusTable(sm) : "");
       $("pullMsg").textContent = `完成（${scoped.length} 条）`;
       $("pulled").hidden = false;
+      if ($("limitNum")) $("limitNum").value = "";
+      PICK = null;
       renderStatusFilter();
+      renderPickList();
       renderPreview();
     } catch (e) {
       setMsg("运行失败：" + (e && e.message ? e.message : e), "err");
@@ -438,7 +498,27 @@
     }
   });
 
-  $("statusFilter").addEventListener("change", renderPreview);
+  // ② 状态细化 / 数量上限变化 → 重置「可选数据下载」并刷新
+  $("statusFilter").addEventListener("change", () => { PICK = null; renderPickList(); renderPreview(); });
+  if ($("limitNum")) $("limitNum").addEventListener("input", () => { PICK = null; renderPickList(); renderPreview(); });
+  if ($("dataPick")) $("dataPick").addEventListener("change", () => {
+    PICK = readPickedFromDom();
+    const pm = $("pickMsg");
+    if (pm) { const lim = limitedList(); pm.textContent = `已选 ${PICK.size} / ${lim.length} 条`; }
+    renderPreview();
+  });
+  if ($("pickAll")) $("pickAll").addEventListener("click", () => {
+    document.querySelectorAll('#dataPick input[name="pick"]').forEach(i => i.checked = true);
+    PICK = null;
+    const pm = $("pickMsg"); if (pm) { const lim = limitedList(); pm.textContent = `已选 ${lim.length} / ${lim.length} 条`; }
+    renderPreview();
+  });
+  if ($("pickNone")) $("pickNone").addEventListener("click", () => {
+    document.querySelectorAll('#dataPick input[name="pick"]').forEach(i => i.checked = false);
+    PICK = new Set();
+    const pm = $("pickMsg"); if (pm) pm.textContent = "已选 0 / " + limitedList().length + " 条";
+    renderPreview();
+  });
   $("cols").addEventListener("change", renderPreview);
   $("ledgerDate").addEventListener("change", renderPreview);
   $("fmtOpts").addEventListener("change", () => {
@@ -500,7 +580,9 @@
           if (url) links[SacpXlsx.colName(t.linkColIdx + 1) + (i + 2)] = url;
         });
       }
-      const u8 = SacpXlsx.build({ sheetName: "质检数据", headers: t.headers, rows: t.rows, hyperlinks: links, colWidths: t.cols.map(c => c.width) });
+      const smallKeys = CFG.smallFontCols || DEFAULT_CONFIG.smallFontCols;
+      const smallCols = t.cols.map((c, i) => smallKeys.includes(c.key) ? i : -1).filter(i => i >= 0);
+      const u8 = SacpXlsx.build({ sheetName: "质检数据", headers: t.headers, rows: t.rows, hyperlinks: links, colWidths: t.cols.map(c => c.width), fontName: CFG.fontName || DEFAULT_CONFIG.fontName, smallCols });
       const filename = `${base}.xlsx`;
       downloadBlob(new Blob([u8], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), filename, `已下载 ${filename}（${t.rows.length} 行）✓`);
       return;
@@ -542,6 +624,8 @@
       if (j.statusDesc && typeof j.statusDesc === "object") merged.statusDesc = { ...merged.statusDesc, ...j.statusDesc };
       if (Array.isArray(j.columns) && j.columns.some(c => c && COL_GETTERS[c.key])) merged.columns = j.columns;
       if (typeof j.defaultFmt === "string" && j.defaultFmt) merged.defaultFmt = j.defaultFmt;
+      if (typeof j.fontName === "string" && j.fontName) merged.fontName = j.fontName;
+      if (Array.isArray(j.smallFontCols)) merged.smallFontCols = j.smallFontCols;
       merged.latestVersion = typeof j.latestVersion === "string" ? j.latestVersion : "";
       merged.notice = typeof j.notice === "string" ? j.notice : "";
       CFG = merged;
