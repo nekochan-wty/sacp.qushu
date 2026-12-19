@@ -20,6 +20,6 @@
   "defaultFmt": "xlsx",
   "fontName": "Arial",
   "smallFontCols": ["taskTypeName", "version"],
-  "latestVersion": "2.3.4",
+  "latestVersion": "2.3.5",
   "notice": "更新公告：修复日期不兼容问题。天气寒冷，各位请注意保暖！"
 }
