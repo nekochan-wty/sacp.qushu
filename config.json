@@ -5,6 +5,7 @@
     "1": "质检中",
     "2": "质检通过",
     "3": "质检不通过",
+    "4": "待复检",
     "6": "通过含告警"
   },
   "columns": [
@@ -17,6 +18,6 @@
     { "key": "qualityStatusDesc", "title": "质检状态", "width": 14 }
   ],
   "defaultFmt": "xlsx",
-  "latestVersion": "2.2.4",
+  "latestVersion": "2.3.2",
   "notice": ""
 }
