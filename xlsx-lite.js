@@ -112,6 +112,9 @@
     const rows = opts.rows || [];
     const links = opts.hyperlinks || {};
     const widths = opts.colWidths || [];
+    const fontName = opts.fontName || "Arial";
+    const smallSize = opts.smallFontSize || 9;
+    const smallSet = new Set(opts.smallCols || []); // 0 基列号：这些列用 9 号字（如 任务类型、版本）
 
     const colCount = Math.max(headers.length, ...rows.map(r => r.length), 1);
     const cellXml = (ref, val, style) => {
@@ -132,7 +135,7 @@
     for (let r = 0; r < rows.length; r++) {
       const rn = r + (headers.length ? 2 : 1);
       const cells = [];
-      for (let c = 0; c < colCount; c++) cells.push(cellXml(colName(c + 1) + rn, rows[r][c], 0));
+      for (let c = 0; c < colCount; c++) cells.push(cellXml(colName(c + 1) + rn, rows[r][c], smallSet.has(c) ? 2 : 0));
       sheetRows += `<row r="${rn}">` + cells.join("") + `</row>`;
     }
 
@@ -170,11 +173,11 @@
 
     const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
       `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-      `<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>` +
+      `<fonts count="3"><font><sz val="11"/><name val="${esc(fontName)}"/></font><font><b/><sz val="11"/><name val="${esc(fontName)}"/></font><font><sz val="${smallSize}"/><name val="${esc(fontName)}"/></font></fonts>` +
       `<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>` +
       `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
       `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-      `<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>` +
+      `<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>` +
       `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
       `</styleSheet>`;
 
