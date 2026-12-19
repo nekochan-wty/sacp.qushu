@@ -21,6 +21,6 @@
   "fontName": "Arial",
   "smallFontCols": ["taskTypeName", "version"],
   "fontSizes": { "date": 10, "taskTypeName": 9, "version": 9 },
-  "latestVersion": "2.3.7",
+  "latestVersion": "2.3.8",
   "notice": "更新公告：① 拉取条件新增数量上限（只要前 N 条，凑够即停不多拉）；② 导出表格修复日期不兼容问题，任务类型/版本 9 号、日期 10 号、任务链接列宽 130 像素。天气寒冷，各位请注意保暖！"
 }
