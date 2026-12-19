@@ -22,7 +22,7 @@
     {
       "key": "taskTypeName",
       "title": "任务类型",
-      "width": 26
+      "width": 20.71
     },
     {
       "key": "version",
@@ -54,7 +54,8 @@
   "fontSizes": {
     "date": 10,
     "taskTypeName": 9,
-    "version": 9
+    "version": 9,
+    "datasetName": 9
   },
   "latestVersion": "2.3.9",
   "notice": "更新公告：① 拉取内容勾选「全部状态」会自动取消其它选项；② 更新日志保留历史，右上角「更新日志」可查看全部；③ TXT 合并为一个格式，勾选「只要数据集名称」即一行一个。",
@@ -79,5 +80,8 @@
       "version": "2.3.2",
       "text": "新增「待复检」质检状态；拉取内容支持多选，服务端按所选状态合并过滤。"
     }
-  ]
+  ],
+  "colAligns": {
+    "datasetName": "center"
+  }
 }
