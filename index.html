@@ -19,7 +19,7 @@
   .notice-foot { margin-top: 14px; text-align: right; }
   label { display: block; font-size: 12px; color: #555; margin: 6px 0 3px; }
   textarea { width: 100%; box-sizing: border-box; resize: vertical; font: 11px/1.4 Consolas, monospace; padding: 5px 6px; border: 1px solid #d0d3d6; border-radius: 4px; }
-  select, input[type=date] { padding: 4px 6px; border: 1px solid #d0d3d6; border-radius: 4px; font-size: 13px; }
+  select, input[type=date], input[type=number] { padding: 4px 6px; border: 1px solid #d0d3d6; border-radius: 4px; font-size: 13px; }
   button { border: 0; border-radius: 4px; padding: 6px 12px; font-size: 13px; cursor: pointer; background: #e8eaed; color: #1f2329; }
   button:hover { filter: brightness(0.96); }
   button:disabled { opacity: .5; cursor: not-allowed; }
@@ -42,11 +42,14 @@
   #preview b { font-size: 13px; }
   #ledgerDate { width: 140px; }
   .pad { margin-top: 4px; }
+  #claimMsg.err { color: #d83931; }
+  #claimMsg.ok { color: #178a3e; }
+  #claimConfirm { margin-top: 6px; padding: 8px 10px; background: #fff7e6; border: 1px solid #ffd591; border-radius: 4px; font-size: 12px; }
 </style>
 </head>
 <body>
   <div class="hdr">
-    <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.4.0</span></h1>
+    <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.5.0</span></h1>
     <div class="hdr-right">
       <span id="weatherTip">天气寒冷，各位请注意保暖！</span>
       <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
@@ -121,6 +124,36 @@
     <div class="row">
       <button id="dl" class="primary">确定下载</button>
       <span id="dlMsg" class="hint"></span>
+    </div>
+  </div>
+
+  <hr>
+  <div class="sec">池子直接领取（批量）</div>
+  <label>池子类型</label>
+  <div class="opts" id="claimTypeBox">
+    <label><input type="radio" name="claimType" value="preprocess" checked>预刷数据集</label>
+    <label><input type="radio" name="claimType" value="label">标注数据集</label>
+  </div>
+  <label>领取范围</label>
+  <div class="opts" id="claimScopeBox">
+    <label><input type="radio" name="claimScope" value="0" checked>待质检（默认，qualityStatus=0）</label>
+    <label><input type="radio" name="claimScope" value="045">全部可领（待质检 / 待复检等，0/4/5）</label>
+  </div>
+  <label for="claimCount">领取数量（跨页自动凑够，每批最多 200 条提交）</label>
+  <div class="row" style="margin-top:0">
+    <input id="claimCount" type="number" min="1" step="1" value="200" style="width:110px">
+    <button id="claimQuery" type="button">查可用数量</button>
+    <span id="claimPoolInfo" class="hint"></span>
+  </div>
+  <div class="row">
+    <button id="claimBtn" class="primary" type="button">直接领取</button>
+    <span id="claimMsg" class="hint"></span>
+  </div>
+  <div id="claimConfirm" hidden>
+    <div id="claimConfirmText"></div>
+    <div class="row">
+      <button id="claimConfirmBtn" class="primary" type="button">确认领取</button>
+      <button id="claimCancelBtn" type="button">取消</button>
     </div>
   </div>
 
