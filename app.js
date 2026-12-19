@@ -1,11 +1,11 @@
-/* SACP 质检取数 · 云端页面 app.js（v2.3.0）
+/* SACP 质检取数 · 云端页面 app.js（v2.5.0）
  * 部署在 GitHub Pages（仓库 sacp-qushu 根目录），浏览器打开即用；
  * 通过扩展桥（window.postMessage ↔ bridge.js ↔ background.js）调 SACP 接口和自动取 TOKEN。
  * 改这个文件 push 到 GitHub 后，所有人刷新页面即生效，扩展不用重新加载。
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.4.0";
+  const VERSION = "2.5.0";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -55,7 +55,14 @@
     colAligns: { qualityUserName: "center" }, // 按列指定水平对齐（center 居中）
     latestVersion: "",       // 云端最新版本号；比本地大时弹窗提示「发现新版本」
     notice: "",              // 最新公告文案（打开弹窗提示）
-    changelog: []            // 历史更新日志 [{ version, text }]，新的在前；「更新日志」按钮里全部展示
+    changelog: [],           // 历史更新日志 [{ version, text }]，新的在前；「更新日志」按钮里全部展示
+    claimApi: "https://sacp.seres.cn/gateway/sacp-label-train-server/api/data-quality-checks",
+    claimListApis: {
+      label: "https://sacp.seres.cn/gateway/sacp-label-train-server/api/datasets/page",
+      preprocess: "https://sacp.seres.cn/gateway/sacp-label-train-server/api/prebrush/datasets/page"
+    },
+    claimPageSize: 500,      // 池子列表接口每页最多 500（实测）
+    claimBatchSize: 200      // 领取接口每批提交数量
   };
   let CFG = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
 
@@ -182,6 +189,19 @@
       throw new Error("接口返回异常: " + (j.msg || j.code));
     }
     return j.data || {};
+  }
+
+  // 通用 SACP POST（池子查询 / 领取共用）
+  async function sacpPost(token, url, body) {
+    const res = await extSend("sacp-api", { url, token, body: body || {} });
+    if (res.status === 401) throw new Error("401 TOKEN 过期，请点「自动获取 TOKEN」或重新粘贴 TOKEN");
+    if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const j = res.json || {};
+    if (j && j.code != null && Number(j.code) !== 0 && Number(j.code) !== 200) {
+      throw new Error(j.msg || ("接口返回异常: " + j.code));
+    }
+    return j;
   }
 
   // 拉取分页。接口列表是 updateTime 倒序（实测 6321/6321 有序），
@@ -612,6 +632,177 @@
     }
   });
 
+  // ---------- 池子直接领取（批量） ----------
+  let CLAIM_PENDING = null;
+  function claimSetMsg(text, cls) {
+    const el = $("claimMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = cls || "hint";
+  }
+  function claimTypeVal() {
+    const r = document.querySelector('#claimTypeBox input[name="claimType"]:checked');
+    return r ? r.value : "preprocess";
+  }
+  function claimScopeVal() {
+    const r = document.querySelector('#claimScopeBox input[name="claimScope"]:checked');
+    return r ? r.value : "0";
+  }
+  function claimTypeName(type) { return type === "label" ? "标注数据集" : "预刷数据集"; }
+  function claimScopeName(scope) { return scope === "045" ? "全部可领（0/4/5）" : "待质检（0）"; }
+  function claimListUrl(type) {
+    const apis = CFG.claimListApis || DEFAULT_CONFIG.claimListApis;
+    return apis[type === "label" ? "label" : "preprocess"] || DEFAULT_CONFIG.claimListApis[type === "label" ? "label" : "preprocess"];
+  }
+  function claimListBody(scope, pageNo, pageSize) {
+    return {
+      name: null,
+      statusList: [8],
+      qualityStatusList: scope === "045" ? [0, 4, 5] : [0],
+      pageNo,
+      pageSize
+    };
+  }
+  async function queryClaimTotal(token, type, scope) {
+    const j = await sacpPost(token, claimListUrl(type), claimListBody(scope, 1, 1));
+    return Number((j.data || {}).total) || 0;
+  }
+  // 跨页凑够 need 条 id（每页最多 500）
+  async function fetchClaimIds(token, type, scope, need) {
+    const pageSize = Math.min(500, Math.max(1, Number(CFG.claimPageSize) || DEFAULT_CONFIG.claimPageSize));
+    const ids = [];
+    const seen = new Set();
+    let total = null;
+    for (let page = 1; ids.length < need; page++) {
+      const j = await sacpPost(token, claimListUrl(type), claimListBody(scope, page, pageSize));
+      const d = j.data || {};
+      if (total == null) total = Number(d.total) || 0;
+      const list = d.list || [];
+      if (!list.length) break;
+      for (const x of list) {
+        if (x && x.id != null && !seen.has(x.id)) {
+          seen.add(x.id);
+          ids.push(x.id);
+          if (ids.length >= need) break;
+        }
+      }
+      if (list.length < pageSize) break;
+      if (page >= 10000) break;
+    }
+    return { ids, total: total == null ? 0 : total };
+  }
+  // 按每批 200 条提交领取
+  async function submitClaim(token, type, ids) {
+    const batchSize = Math.max(1, Number(CFG.claimBatchSize) || DEFAULT_CONFIG.claimBatchSize);
+    const dataType = type === "label" ? 1 : 2;
+    const url = CFG.claimApi || DEFAULT_CONFIG.claimApi;
+    let done = 0, batches = 0;
+    for (let i = 0; i < ids.length; i += batchSize) {
+      const chunk = ids.slice(i, i + batchSize);
+      claimSetMsg(`正在提交领取… 第 ${batches + 1} 批（${i + 1}–${Math.min(i + chunk.length, ids.length)} / ${ids.length}）`);
+      try {
+        await sacpPost(token, url, { dataType, datasetIds: chunk });
+      } catch (e) {
+        throw new Error(`第 ${batches + 1} 批失败（此前已提交 ${done} 条）：${e && e.message ? e.message : e}`);
+      }
+      done += chunk.length;
+      batches++;
+    }
+    return { done, batches };
+  }
+  function resetClaimConfirm() {
+    CLAIM_PENDING = null;
+    const box = $("claimConfirm");
+    if (box) box.hidden = true;
+  }
+
+  $("claimQuery").addEventListener("click", async () => {
+    const token = getToken();
+    if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
+    $("claimQuery").disabled = true;
+    claimSetMsg("正在查询池子数量…");
+    try {
+      const type = claimTypeVal(), scope = claimScopeVal();
+      const total = await queryClaimTotal(token, type, scope);
+      $("claimPoolInfo").textContent = `当前可用 ${total} 条`;
+      claimSetMsg(`可用 ${total} 条（${claimTypeName(type)} · ${claimScopeName(scope)}）`, "ok");
+    } catch (e) {
+      claimSetMsg("查询失败：" + (e && e.message ? e.message : e), "err");
+    } finally {
+      $("claimQuery").disabled = false;
+    }
+  });
+
+  $("claimBtn").addEventListener("click", async () => {
+    const token = getToken();
+    if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
+    const n = parseInt($("claimCount").value, 10);
+    if (!(n > 0)) { claimSetMsg("领取数量必须是正整数", "err"); return; }
+    const type = claimTypeVal(), scope = claimScopeVal();
+    resetClaimConfirm();
+    $("claimBtn").disabled = true;
+    claimSetMsg("正在核对池子数量…");
+    try {
+      const total = await queryClaimTotal(token, type, scope);
+      $("claimPoolInfo").textContent = `当前可用 ${total} 条`;
+      if (total <= 0) { claimSetMsg("当前没有可领取的数据", "err"); return; }
+      if (n > total) { claimSetMsg(`要领取 ${n} 条，但池子当前只有 ${total} 条`, "err"); return; }
+      CLAIM_PENDING = { type, scope, count: n };
+      $("claimConfirmText").textContent = `将直接从池子领取：${claimTypeName(type)} · ${claimScopeName(scope)} · ${n} 条（当前可用 ${total} 条）。提交后会锁进当前 TOKEN 对应账号，确定吗？`;
+      $("claimConfirm").hidden = false;
+      claimSetMsg("请确认后提交", "");
+    } catch (e) {
+      claimSetMsg("核对失败：" + (e && e.message ? e.message : e), "err");
+    } finally {
+      $("claimBtn").disabled = false;
+    }
+  });
+
+  $("claimConfirmBtn").addEventListener("click", async () => {
+    if (!CLAIM_PENDING) return;
+    const p = CLAIM_PENDING;
+    const token = getToken();
+    if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); resetClaimConfirm(); return; }
+    $("claimConfirmBtn").disabled = true;
+    $("claimBtn").disabled = true;
+    $("claimQuery").disabled = true;
+    try {
+      claimSetMsg("正在拉取待领取数据列表…");
+      const r = await fetchClaimIds(token, p.type, p.scope, p.count);
+      if (r.ids.length < p.count) {
+        throw new Error(`池子只凑到 ${r.ids.length} 条，少于要领取的 ${p.count} 条，已取消（未提交）`);
+      }
+      const res = await submitClaim(token, p.type, r.ids);
+      let after = null;
+      try { after = await queryClaimTotal(token, p.type, p.scope); } catch (e) {}
+      if (after != null) $("claimPoolInfo").textContent = `当前可用 ${after} 条`;
+      claimSetMsg(`已领取 ${res.done} 条（${res.batches} 批）✓` + (after != null ? `，池子剩余 ${after} 条` : ""), "ok");
+      resetClaimConfirm();
+    } catch (e) {
+      claimSetMsg("领取失败：" + (e && e.message ? e.message : e), "err");
+      resetClaimConfirm();
+    } finally {
+      $("claimConfirmBtn").disabled = false;
+      $("claimBtn").disabled = false;
+      $("claimQuery").disabled = false;
+    }
+  });
+
+  $("claimCancelBtn").addEventListener("click", () => {
+    resetClaimConfirm();
+    claimSetMsg("已取消", "");
+  });
+  ["claimTypeBox", "claimScopeBox"].forEach(id => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener("change", () => {
+      resetClaimConfirm();
+      $("claimPoolInfo").textContent = "";
+      claimSetMsg("");
+    });
+  });
+  $("claimCount").addEventListener("input", resetClaimConfirm);
+
   // ---------- 云配置加载 ----------
   // 从 CONFIG_URL 拉 config.json（带时间戳防缓存），与内置默认合并；失败/没配就用内置默认
   async function loadConfig() {
@@ -632,6 +823,10 @@
       if (Array.isArray(j.smallFontCols)) merged.smallFontCols = j.smallFontCols;
       if (j.fontSizes && typeof j.fontSizes === "object") merged.fontSizes = Object.assign({}, DEFAULT_CONFIG.fontSizes, j.fontSizes);
       if (j.colAligns && typeof j.colAligns === "object") merged.colAligns = Object.assign({}, DEFAULT_CONFIG.colAligns, j.colAligns);
+      if (typeof j.claimApi === "string" && j.claimApi) merged.claimApi = j.claimApi;
+      if (j.claimListApis && typeof j.claimListApis === "object") merged.claimListApis = Object.assign({}, DEFAULT_CONFIG.claimListApis, j.claimListApis);
+      if (Number(j.claimPageSize) > 0) merged.claimPageSize = Number(j.claimPageSize);
+      if (Number(j.claimBatchSize) > 0) merged.claimBatchSize = Number(j.claimBatchSize);
       merged.latestVersion = typeof j.latestVersion === "string" ? j.latestVersion : "";
       merged.notice = typeof j.notice === "string" ? j.notice : "";
       if (Array.isArray(j.changelog)) {
