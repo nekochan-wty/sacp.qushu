@@ -44,7 +44,7 @@
 </head>
 <body>
   <div class="hdr">
-    <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.3.8</span></h1>
+    <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.3.9</span></h1>
     <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
   </div>
   <div id="cloudNote" class="hint" style="margin:0 0 4px;"></div>
@@ -101,9 +101,9 @@
     <div class="opts" id="fmtOpts">
       <label><input type="radio" name="fmt" value="xlsx" checked>Excel 表格（.xlsx，链接可点）</label>
       <label><input type="radio" name="fmt" value="csv">CSV（逗号分隔，带 BOM，Excel 可直接打开）</label>
-      <label><input type="radio" name="fmt" value="tsv">TXT · 制表符分隔（.tsv，可直接粘贴进表格）</label>
+      <label><input type="radio" name="fmt" value="txt">TXT 文本（可直接粘贴进表格）</label>
+      <label id="txtNamesRow" style="display:none;margin-left:22px"><input type="checkbox" id="txtNames">TXT 只要数据集名称（一行一个）</label>
       <label><input type="radio" name="fmt" value="md">Markdown 表格（.md）</label>
-      <label><input type="radio" name="fmt" value="names">TXT · 数据集名称清单（一行一个）</label>
       <label><input type="radio" name="fmt" value="json">JSON（全部字段）</label>
     </div>
     <div id="colBox" class="pad">
