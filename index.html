@@ -6,8 +6,10 @@
 <style>
   body { max-width: 560px; margin: 0 auto; padding: 18px 20px 28px; font: 13px/1.5 "Microsoft YaHei", system-ui, sans-serif; color: #1f2329; background: #fff; }
   h1 { font-size: 15px; margin: 0; }
-  .hdr { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; }
-  #logBtn { background: transparent; color: #1664ff; font-size: 12px; padding: 2px 4px; }
+  .hdr { display: flex; align-items: flex-start; justify-content: space-between; margin: 0 0 8px; gap: 8px; }
+  .hdr-right { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; }
+  #weatherTip { font-size: 11px; color: #d9730d; white-space: nowrap; }
+  #logBtn { background: transparent; color: #1664ff; font-size: 12px; padding: 0 2px; }
   #logBtn:hover { text-decoration: underline; filter: none; }
   #noticeModal { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 9999; }
   #noticeModal[hidden] { display: none; }
@@ -45,7 +47,10 @@
 <body>
   <div class="hdr">
     <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.3.9</span></h1>
-    <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
+    <div class="hdr-right">
+      <span id="weatherTip">天气寒冷，各位请注意保暖！</span>
+      <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
+    </div>
   </div>
   <div id="cloudNote" class="hint" style="margin:0 0 4px;"></div>
   <div id="noticeModal" hidden>
