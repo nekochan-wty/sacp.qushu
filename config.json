@@ -18,6 +18,8 @@
     { "key": "qualityStatusDesc", "title": "质检状态", "width": 14 }
   ],
   "defaultFmt": "xlsx",
-  "latestVersion": "2.3.3",
-  "notice": ""
+  "fontName": "Arial",
+  "smallFontCols": ["taskTypeName", "version"],
+  "latestVersion": "2.3.4",
+  "notice": "更新公告：修复日期不兼容问题。天气寒冷，各位请注意保暖！"
 }
