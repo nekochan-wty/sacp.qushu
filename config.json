@@ -18,6 +18,6 @@
     { "key": "qualityStatusDesc", "title": "质检状态", "width": 14 }
   ],
   "defaultFmt": "xlsx",
-  "latestVersion": "2.3.2",
+  "latestVersion": "2.3.3",
   "notice": ""
 }
