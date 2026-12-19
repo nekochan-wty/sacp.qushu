@@ -5,7 +5,16 @@
 <title>SACP 质检取数</title>
 <style>
   body { max-width: 560px; margin: 0 auto; padding: 18px 20px 28px; font: 13px/1.5 "Microsoft YaHei", system-ui, sans-serif; color: #1f2329; background: #fff; }
-  h1 { font-size: 15px; margin: 0 0 8px; }
+  h1 { font-size: 15px; margin: 0; }
+  .hdr { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; }
+  #logBtn { background: transparent; color: #1664ff; font-size: 12px; padding: 2px 4px; }
+  #logBtn:hover { text-decoration: underline; filter: none; }
+  #noticeModal { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 9999; }
+  #noticeModal[hidden] { display: none; }
+  .notice-box { width: 86%; max-width: 420px; background: #fff; border-radius: 8px; padding: 16px 18px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.2); }
+  .notice-box h2 { font-size: 14px; margin: 0 0 8px; }
+  #noticeModalBody { font-size: 13px; line-height: 1.7; color: #1f2329; white-space: pre-line; max-height: 50vh; overflow: auto; }
+  .notice-foot { margin-top: 14px; text-align: right; }
   label { display: block; font-size: 12px; color: #555; margin: 6px 0 3px; }
   textarea { width: 100%; box-sizing: border-box; resize: vertical; font: 11px/1.4 Consolas, monospace; padding: 5px 6px; border: 1px solid #d0d3d6; border-radius: 4px; }
   select, input[type=date] { padding: 4px 6px; border: 1px solid #d0d3d6; border-radius: 4px; font-size: 13px; }
@@ -34,8 +43,18 @@
 </style>
 </head>
 <body>
-  <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.3.7</span></h1>
+  <div class="hdr">
+    <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.3.7</span></h1>
+    <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
+  </div>
   <div id="cloudNote" class="hint" style="margin:0 0 4px;"></div>
+  <div id="noticeModal" hidden>
+    <div class="notice-box">
+      <h2>更新日志</h2>
+      <div id="noticeModalBody"></div>
+      <div class="notice-foot"><button id="noticeAck" class="primary" type="button">我已知晓</button></div>
+    </div>
+  </div>
 
   <label for="token">TOKEN（Bearer 后面那串，过期才换）</label>
   <textarea id="token" rows="2" spellcheck="false" placeholder="粘贴 TOKEN（eyJ 开头）"></textarea>
