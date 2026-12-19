@@ -633,13 +633,40 @@
     if (CFG.latestVersion && curVer && verCmp(CFG.latestVersion, curVer) > 0) {
       msg += ` ｜ 云端已更新到 v${String(CFG.latestVersion).replace(/^v/i, "")}（当前页面 v${curVer}）：关掉弹窗再打开即生效`;
     }
-    if (CFG.notice) msg += ` ｜ 公告：${CFG.notice}`;
     const el = $("cloudNote");
     if (el) {
       el.textContent = msg;
       el.style.color = src === "cloud" ? "#137333" : (src === "off" ? "#777" : "#b06000");
     }
+    // 公告改为弹窗：打开时弹一次，点「我已知晓」后记住（公告内容变化才会再弹）；右上角「更新日志」可随时查看
+    showNotice(false);
   }
+
+  const ACK_KEY = "sacp_notice_ack";
+  function showNotice(force) {
+    const m = $("noticeModal"), body = $("noticeModalBody");
+    if (!m || !body) return;
+    if (!CFG.notice) {
+      if (!force) return;
+      body.textContent = "暂无更新日志";
+      m.hidden = false;
+      return;
+    }
+    if (!force) {
+      try { if (localStorage.getItem(ACK_KEY) === CFG.notice) return; } catch (e) {}
+    }
+    body.textContent = CFG.notice;
+    m.hidden = false;
+  }
+  function hideNotice() {
+    const m = $("noticeModal");
+    if (m) m.hidden = true;
+  }
+  $("noticeAck").addEventListener("click", () => {
+    try { if (CFG.notice) localStorage.setItem(ACK_KEY, CFG.notice); } catch (e) {}
+    hideNotice();
+  });
+  $("logBtn").addEventListener("click", () => showNotice(true));
 
   // ---------- 启动：加载配置 → 回填 TOKEN、默认今天、列勾选 ----------
   (async () => {
