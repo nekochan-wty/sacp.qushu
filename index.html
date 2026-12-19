@@ -34,7 +34,7 @@
 </style>
 </head>
 <body>
-  <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.3.1</span></h1>
+  <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.3.2</span></h1>
   <div id="cloudNote" class="hint" style="margin:0 0 4px;"></div>
 
   <label for="token">TOKEN（Bearer 后面那串，过期才换）</label>
@@ -57,12 +57,13 @@
     <input id="timeTo" type="time">
     <span class="hint">留空 = 全天</span>
   </div>
-  <label for="modeSel">拉取内容</label>
-  <select id="modeSel">
-    <option value="zj">质检中（全部，不过滤日期）</option>
-    <option value="done">完成（所选日期完成：通过 / 通过含告警 / 不通过）</option>
-    <option value="all">全部状态（不过滤，最慢）</option>
-  </select>
+  <label>拉取内容（可多选；勾几项就一起拉，服务端按所选状态合并过滤）</label>
+  <div class="opts" id="modeBox">
+    <label><input type="checkbox" name="mode" value="done" checked>完成（所选日期完成：通过 / 通过含告警 / 不通过）</label>
+    <label><input type="checkbox" name="mode" value="zj">质检中（全部，不过滤日期，按领取时间）</label>
+    <label><input type="checkbox" name="mode" value="fj">待复检（全部，不过滤日期，按领取时间）</label>
+    <label><input type="checkbox" name="mode" value="all">全部状态（不过滤，最慢）</label>
+  </div>
   <div class="row">
     <button id="pull" class="primary">拉取</button>
     <span id="pullMsg" class="hint"></span>
