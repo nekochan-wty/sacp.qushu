@@ -1,11 +1,11 @@
-/* SACP 质检取数 · 云端页面 app.js（v2.5.0）
+/* SACP 质检取数 · 云端页面 app.js（v2.6.0）
  * 部署在 GitHub Pages（仓库 sacp-qushu 根目录），浏览器打开即用；
  * 通过扩展桥（window.postMessage ↔ bridge.js ↔ background.js）调 SACP 接口和自动取 TOKEN。
  * 改这个文件 push 到 GitHub 后，所有人刷新页面即生效，扩展不用重新加载。
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.5.0";
+  const VERSION = "2.6.0";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -58,7 +58,6 @@
     changelog: [],           // 历史更新日志 [{ version, text }]，新的在前；「更新日志」按钮里全部展示
     claimApi: "https://sacp.seres.cn/gateway/sacp-label-train-server/api/data-quality-checks",
     claimListApis: {
-      label: "https://sacp.seres.cn/gateway/sacp-label-train-server/api/datasets/page",
       preprocess: "https://sacp.seres.cn/gateway/sacp-label-train-server/api/prebrush/datasets/page"
     },
     claimPageSize: 500,      // 池子列表接口每页最多 500（实测）
@@ -421,14 +420,19 @@
   // ---------- 事件 ----------
   $("autoTok").addEventListener("click", async () => {
     $("autoTok").disabled = true;
-    try { await autoGetToken(true); } finally { $("autoTok").disabled = false; }
+    try {
+      if (await autoGetToken(true)) refreshClaimCounts(true);
+    } finally { $("autoTok").disabled = false; }
   });
 
   $("save").addEventListener("click", () => {
     const t = getToken();
     if (!t) { $("tokMsg").textContent = "TOKEN 为空"; return; }
     $("token").value = t;
-    extSend("sacp-save-token", { token: t }).then(() => { $("tokMsg").textContent = "已保存 ✓"; }).catch(e => { $("tokMsg").textContent = "保存失败：" + e.message; });
+    extSend("sacp-save-token", { token: t }).then(() => {
+      $("tokMsg").textContent = "已保存 ✓";
+      refreshClaimCounts(true);
+    }).catch(e => { $("tokMsg").textContent = "保存失败：" + e.message; });
     renderPreview();
   });
 
@@ -632,75 +636,85 @@
     }
   });
 
-  // ---------- 池子直接领取（批量） ----------
+  // ---------- 预刷数据集直接领取（批量，行车集 / 泊车集） ----------
+  const CLAIM_TYPES = {
+    driving: { name: "行车集", full: "行车OCC真值预刷训练", code: "OCC_DRIVING_PRELABEL", keyword: "行车" },
+    parking: { name: "泊车集", full: "泊车OCC真值预刷训练", code: "OCC_PRELABEL", keyword: "泊车" }
+  };
   let CLAIM_PENDING = null;
+  let CLAIM_TYPE = "driving";
+  let CLAIM_COUNTS = { driving: null, parking: null };
+  let CLAIM_LAST_NAMES = [];
   function claimSetMsg(text, cls) {
     const el = $("claimMsg");
     if (!el) return;
     el.textContent = text || "";
     el.className = cls || "hint";
   }
-  function claimTypeVal() {
-    return "preprocess"; // 直接领取只针对预刷数据集
-  }
   function claimScopeVal() {
     const r = document.querySelector('#claimScopeBox input[name="claimScope"]:checked');
     return r ? r.value : "0";
   }
-  function claimTypeName(type) { return type === "label" ? "标注数据集" : "预刷数据集"; }
   function claimScopeName(scope) { return scope === "045" ? "全部可领（0/4/5）" : "待质检（0）"; }
-  function claimListUrl(type) {
+  function claimListUrl() {
     const apis = CFG.claimListApis || DEFAULT_CONFIG.claimListApis;
-    return apis[type === "label" ? "label" : "preprocess"] || DEFAULT_CONFIG.claimListApis[type === "label" ? "label" : "preprocess"];
+    return apis.preprocess || DEFAULT_CONFIG.claimListApis.preprocess;
   }
-  function claimListBody(scope, pageNo, pageSize) {
+  function claimListBody(scope, typeKey, pageNo, pageSize) {
+    const info = CLAIM_TYPES[typeKey] || CLAIM_TYPES.driving;
     return {
       name: null,
+      datasetTypeCode: info.code,
       statusList: [8],
       qualityStatusList: scope === "045" ? [0, 4, 5] : [0],
       pageNo,
       pageSize
     };
   }
-  async function queryClaimTotal(token, type, scope) {
-    const j = await sacpPost(token, claimListUrl(type), claimListBody(scope, 1, 1));
+  function isItemOfType(x, typeKey) {
+    const info = CLAIM_TYPES[typeKey];
+    if (!info || !x) return false;
+    if (x.datasetTypeCode && String(x.datasetTypeCode) === info.code) return true;
+    return String(x.datasetTypeName || "").includes(info.keyword);
+  }
+  async function queryClaimTotal(token, typeKey, scope) {
+    const j = await sacpPost(token, claimListUrl(), claimListBody(scope, typeKey, 1, 1));
     return Number((j.data || {}).total) || 0;
   }
-  // 跨页凑够 need 条 id（每页最多 500）
-  async function fetchClaimIds(token, type, scope, need) {
+  // 跨页凑够 need 条（每页最多 500）；只收当前分类的数据，避免分类筛选失效时领错
+  async function fetchClaimItems(token, typeKey, scope, need) {
     const pageSize = Math.min(500, Math.max(1, Number(CFG.claimPageSize) || DEFAULT_CONFIG.claimPageSize));
-    const ids = [];
+    const items = [];
     const seen = new Set();
     let total = null;
-    for (let page = 1; ids.length < need; page++) {
-      const j = await sacpPost(token, claimListUrl(type), claimListBody(scope, page, pageSize));
+    for (let page = 1; items.length < need; page++) {
+      const j = await sacpPost(token, claimListUrl(), claimListBody(scope, typeKey, page, pageSize));
       const d = j.data || {};
       if (total == null) total = Number(d.total) || 0;
       const list = d.list || [];
       if (!list.length) break;
       for (const x of list) {
-        if (x && x.id != null && !seen.has(x.id)) {
+        if (x && x.id != null && !seen.has(x.id) && isItemOfType(x, typeKey)) {
           seen.add(x.id);
-          ids.push(x.id);
-          if (ids.length >= need) break;
+          items.push({ id: x.id, name: x.datasetName || x.name || "" });
+          if (items.length >= need) break;
         }
       }
       if (list.length < pageSize) break;
       if (page >= 10000) break;
     }
-    return { ids, total: total == null ? 0 : total };
+    return { items, total: total == null ? 0 : total };
   }
-  // 按每批 200 条提交领取
-  async function submitClaim(token, type, ids) {
+  // 按每批 200 条提交领取（只领预刷数据集 dataType=2）
+  async function submitClaim(token, ids) {
     const batchSize = Math.max(1, Number(CFG.claimBatchSize) || DEFAULT_CONFIG.claimBatchSize);
-    const dataType = type === "label" ? 1 : 2;
     const url = CFG.claimApi || DEFAULT_CONFIG.claimApi;
     let done = 0, batches = 0;
     for (let i = 0; i < ids.length; i += batchSize) {
       const chunk = ids.slice(i, i + batchSize);
       claimSetMsg(`正在提交领取… 第 ${batches + 1} 批（${i + 1}–${Math.min(i + chunk.length, ids.length)} / ${ids.length}）`);
       try {
-        await sacpPost(token, url, { dataType, datasetIds: chunk });
+        await sacpPost(token, url, { dataType: 2, datasetIds: chunk });
       } catch (e) {
         throw new Error(`第 ${batches + 1} 批失败（此前已提交 ${done} 条）：${e && e.message ? e.message : e}`);
       }
@@ -714,21 +728,97 @@
     const box = $("claimConfirm");
     if (box) box.hidden = true;
   }
-
-  $("claimQuery").addEventListener("click", async () => {
+  function renderClaimCounts() {
+    const cd = $("cntDriving"), cp = $("cntParking");
+    if (cd) cd.textContent = "可用 " + (CLAIM_COUNTS.driving == null ? "--" : CLAIM_COUNTS.driving) + " 条";
+    if (cp) cp.textContent = "可用 " + (CLAIM_COUNTS.parking == null ? "--" : CLAIM_COUNTS.parking) + " 条";
+  }
+  async function refreshClaimCounts(silent) {
     const token = getToken();
-    if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
-    $("claimQuery").disabled = true;
-    claimSetMsg("正在查询池子数量…");
+    if (!token) {
+      if (!silent) claimSetMsg("请先粘贴或自动获取 TOKEN", "err");
+      return false;
+    }
+    const scope = claimScopeVal();
+    const btn = $("claimRefresh");
+    if (!silent) {
+      if (btn) btn.disabled = true;
+      claimSetMsg("正在查询行车集 / 泊车集库存…");
+    }
     try {
-      const type = claimTypeVal(), scope = claimScopeVal();
-      const total = await queryClaimTotal(token, type, scope);
-      $("claimPoolInfo").textContent = `当前可用 ${total} 条`;
-      claimSetMsg(`可用 ${total} 条（${claimTypeName(type)} · ${claimScopeName(scope)}）`, "ok");
+      const [d, p] = await Promise.all([
+        queryClaimTotal(token, "driving", scope),
+        queryClaimTotal(token, "parking", scope)
+      ]);
+      CLAIM_COUNTS = { driving: d, parking: p };
+      renderClaimCounts();
+      $("claimPoolInfo").textContent = "库存更新 " + new Date().toLocaleTimeString();
+      if (!silent) claimSetMsg(`库存已更新：行车集 ${d} 条，泊车集 ${p} 条`, "ok");
+      return true;
     } catch (e) {
-      claimSetMsg("查询失败：" + (e && e.message ? e.message : e), "err");
+      if (!silent) claimSetMsg("查询库存失败：" + (e && e.message ? e.message : e), "err");
+      return false;
     } finally {
-      $("claimQuery").disabled = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+  function syncClaimPresets() {
+    const n = parseInt($("claimCount").value, 10);
+    document.querySelectorAll("#claimPresets .claim-preset").forEach(b => {
+      b.classList.toggle("active", Number(b.getAttribute("data-n")) === n);
+    });
+  }
+  function setClaimCount(n) {
+    $("claimCount").value = String(n);
+    syncClaimPresets();
+    resetClaimConfirm();
+  }
+  function fallbackCopyText(text) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) {}
+    ta.remove();
+    if (!ok) throw new Error("浏览器不允许自动复制，请手动复制");
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(() => fallbackCopyText(text));
+    }
+    return Promise.resolve().then(() => fallbackCopyText(text));
+  }
+
+  $("claimTypeBox").addEventListener("click", (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest(".claim-type") : null;
+    if (!btn) return;
+    CLAIM_TYPE = btn.getAttribute("data-type") === "parking" ? "parking" : "driving";
+    document.querySelectorAll("#claimTypeBox .claim-type").forEach(b => b.classList.toggle("active", b === btn));
+    resetClaimConfirm();
+    claimSetMsg("");
+    const c = CLAIM_COUNTS[CLAIM_TYPE];
+    $("claimPoolInfo").textContent = c == null ? "" : `${CLAIM_TYPES[CLAIM_TYPE].name}可用 ${c} 条`;
+  });
+
+  $("claimRefresh").addEventListener("click", () => { refreshClaimCounts(false); });
+
+  $("claimPresets").addEventListener("click", (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest(".claim-preset") : null;
+    if (!btn) return;
+    setClaimCount(Number(btn.getAttribute("data-n")) || 100);
+    claimSetMsg("");
+  });
+
+  $("claimCopyNames").addEventListener("click", async () => {
+    if (!CLAIM_LAST_NAMES.length) return;
+    try {
+      await copyText(CLAIM_LAST_NAMES.join("\r\n"));
+      $("claimCopyMsg").textContent = `已复制 ${CLAIM_LAST_NAMES.length} 个名称 ✓`;
+    } catch (e) {
+      $("claimCopyMsg").textContent = "复制失败：" + (e && e.message ? e.message : e);
     }
   });
 
@@ -737,17 +827,24 @@
     if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
     const n = parseInt($("claimCount").value, 10);
     if (!(n > 0)) { claimSetMsg("领取数量必须是正整数", "err"); return; }
-    const type = claimTypeVal(), scope = claimScopeVal();
+    const type = CLAIM_TYPE, info = CLAIM_TYPES[type], scope = claimScopeVal();
     resetClaimConfirm();
     $("claimBtn").disabled = true;
-    claimSetMsg("正在核对池子数量…");
+    claimSetMsg("正在核对" + info.name + "库存…");
     try {
       const total = await queryClaimTotal(token, type, scope);
-      $("claimPoolInfo").textContent = `当前可用 ${total} 条`;
-      if (total <= 0) { claimSetMsg("当前没有可领取的数据", "err"); return; }
-      if (n > total) { claimSetMsg(`要领取 ${n} 条，但池子当前只有 ${total} 条`, "err"); return; }
+      CLAIM_COUNTS[type] = total;
+      renderClaimCounts();
+      $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
+      if (total <= 0) { claimSetMsg(`${info.name}当前没有可领取的数据`, "err"); return; }
+      if (n > total) {
+        const other = type === "driving" ? "parking" : "driving";
+        const oc = CLAIM_COUNTS[other];
+        claimSetMsg(`要领取 ${n} 条，但${info.name}当前只有 ${total} 条` + (oc != null ? `（${CLAIM_TYPES[other].name}有 ${oc} 条）` : ""), "err");
+        return;
+      }
       CLAIM_PENDING = { type, scope, count: n };
-      $("claimConfirmText").textContent = `将直接从池子领取：${claimTypeName(type)} · ${claimScopeName(scope)} · ${n} 条（当前可用 ${total} 条）。提交后会锁进当前 TOKEN 对应账号，确定吗？`;
+      $("claimConfirmText").textContent = `将直接从预刷池领取：${info.name}（${info.full}）· ${claimScopeName(scope)} · ${n} 条（当前可用 ${total} 条）。提交后会锁进当前 TOKEN 对应账号，确定吗？`;
       $("claimConfirm").hidden = false;
       claimSetMsg("请确认后提交", "");
     } catch (e) {
@@ -760,22 +857,36 @@
   $("claimConfirmBtn").addEventListener("click", async () => {
     if (!CLAIM_PENDING) return;
     const p = CLAIM_PENDING;
+    const info = CLAIM_TYPES[p.type];
     const token = getToken();
     if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); resetClaimConfirm(); return; }
     $("claimConfirmBtn").disabled = true;
     $("claimBtn").disabled = true;
-    $("claimQuery").disabled = true;
+    $("claimRefresh").disabled = true;
     try {
-      claimSetMsg("正在拉取待领取数据列表…");
-      const r = await fetchClaimIds(token, p.type, p.scope, p.count);
-      if (r.ids.length < p.count) {
-        throw new Error(`池子只凑到 ${r.ids.length} 条，少于要领取的 ${p.count} 条，已取消（未提交）`);
+      claimSetMsg("正在拉取" + info.name + "待领取数据列表…");
+      const r = await fetchClaimItems(token, p.type, p.scope, p.count);
+      if (r.items.length < p.count) {
+        throw new Error(`池子只凑到 ${r.items.length} 条${info.name}，少于要领取的 ${p.count} 条，已取消（未提交）`);
       }
-      const res = await submitClaim(token, p.type, r.ids);
+      const res = await submitClaim(token, r.items.map(x => x.id));
+      CLAIM_LAST_NAMES = r.items.map(x => x.name).filter(Boolean);
+      if (CLAIM_LAST_NAMES.length) {
+        $("claimCopyRow").hidden = false;
+        $("claimCopyNames").textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
+        $("claimCopyMsg").textContent = "";
+      }
       let after = null;
       try { after = await queryClaimTotal(token, p.type, p.scope); } catch (e) {}
-      if (after != null) $("claimPoolInfo").textContent = `当前可用 ${after} 条`;
-      claimSetMsg(`已领取 ${res.done} 条（${res.batches} 批）✓` + (after != null ? `，池子剩余 ${after} 条` : ""), "ok");
+      if (after != null) { CLAIM_COUNTS[p.type] = after; renderClaimCounts(); }
+      // 顺手刷新另一类库存，方便决定下一批领哪类
+      try {
+        const other = p.type === "driving" ? "parking" : "driving";
+        CLAIM_COUNTS[other] = await queryClaimTotal(token, other, p.scope);
+        renderClaimCounts();
+      } catch (e) {}
+      $("claimPoolInfo").textContent = `${info.name}可用 ${after != null ? after : (CLAIM_COUNTS[p.type] == null ? "--" : CLAIM_COUNTS[p.type])} 条`;
+      claimSetMsg(`已领取 ${res.done} 条${info.name}（${res.batches} 批）✓` + (after != null ? `，${info.name}剩余 ${after} 条` : ""), "ok");
       resetClaimConfirm();
     } catch (e) {
       claimSetMsg("领取失败：" + (e && e.message ? e.message : e), "err");
@@ -783,7 +894,7 @@
     } finally {
       $("claimConfirmBtn").disabled = false;
       $("claimBtn").disabled = false;
-      $("claimQuery").disabled = false;
+      $("claimRefresh").disabled = false;
     }
   });
 
@@ -791,16 +902,17 @@
     resetClaimConfirm();
     claimSetMsg("已取消", "");
   });
-  ["claimScopeBox"].forEach(id => {
-    const el = $(id);
-    if (!el) return;
-    el.addEventListener("change", () => {
-      resetClaimConfirm();
-      $("claimPoolInfo").textContent = "";
-      claimSetMsg("");
-    });
+  $("claimScopeBox").addEventListener("change", () => {
+    resetClaimConfirm();
+    $("claimPoolInfo").textContent = "";
+    claimSetMsg("");
+    refreshClaimCounts(true);
   });
-  $("claimCount").addEventListener("input", resetClaimConfirm);
+  $("claimCount").addEventListener("input", () => {
+    syncClaimPresets();
+    resetClaimConfirm();
+  });
+  syncClaimPresets();
 
   // ---------- 云配置加载 ----------
   // 从 CONFIG_URL 拉 config.json（带时间戳防缓存），与内置默认合并；失败/没配就用内置默认
@@ -923,6 +1035,6 @@
     $("pullDate").value = td;
     $("ledgerDate").value = td;
     applyConfigUI(cfgSrc);
-    await autoGetToken(false);
+    if (await autoGetToken(false)) refreshClaimCounts(true);
   })();
 })();
