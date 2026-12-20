@@ -1,11 +1,11 @@
-/* SACP 质检取数 · 云端页面 app.js（v2.6.0）
+/* SACP 质检取数 · 云端页面 app.js（v2.6.1）
  * 部署在 GitHub Pages（仓库 sacp-qushu 根目录），浏览器打开即用；
  * 通过扩展桥（window.postMessage ↔ bridge.js ↔ background.js）调 SACP 接口和自动取 TOKEN。
  * 改这个文件 push 到 GitHub 后，所有人刷新页面即生效，扩展不用重新加载。
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.6.0";
+  const VERSION = "2.6.1";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -645,6 +645,9 @@
   let CLAIM_TYPE = "driving";
   let CLAIM_COUNTS = { driving: null, parking: null };
   let CLAIM_LAST_NAMES = [];
+  let CLAIM_COUNT_BUSY = false;
+  let CLAIM_AUTO_TIMER = null;
+  const CLAIM_AUTO_KEY = "sacp_claim_auto";
   function claimSetMsg(text, cls) {
     const el = $("claimMsg");
     if (!el) return;
@@ -734,6 +737,7 @@
     if (cp) cp.textContent = "可用 " + (CLAIM_COUNTS.parking == null ? "--" : CLAIM_COUNTS.parking) + " 条";
   }
   async function refreshClaimCounts(silent) {
+    if (CLAIM_COUNT_BUSY) return false;
     const token = getToken();
     if (!token) {
       if (!silent) claimSetMsg("请先粘贴或自动获取 TOKEN", "err");
@@ -741,6 +745,7 @@
     }
     const scope = claimScopeVal();
     const btn = $("claimRefresh");
+    CLAIM_COUNT_BUSY = true;
     if (!silent) {
       if (btn) btn.disabled = true;
       claimSetMsg("正在查询行车集 / 泊车集库存…");
@@ -759,8 +764,20 @@
       if (!silent) claimSetMsg("查询库存失败：" + (e && e.message ? e.message : e), "err");
       return false;
     } finally {
+      CLAIM_COUNT_BUSY = false;
       if (btn) btn.disabled = false;
     }
+  }
+  // 自动刷新：弹窗打开时每 30 秒只查两条 total（pageSize=1），切后台/关闭弹窗自动停
+  function syncClaimAuto() {
+    if (CLAIM_AUTO_TIMER) { clearInterval(CLAIM_AUTO_TIMER); CLAIM_AUTO_TIMER = null; }
+    const cb = $("claimAuto");
+    if (!cb || !cb.checked) return;
+    CLAIM_AUTO_TIMER = setInterval(() => {
+      if (document.hidden) return;
+      if ($("claimConfirmBtn") && $("claimConfirmBtn").disabled) return;
+      refreshClaimCounts(true);
+    }, 30000);
   }
   function syncClaimPresets() {
     const n = parseInt($("claimCount").value, 10);
@@ -912,6 +929,19 @@
     syncClaimPresets();
     resetClaimConfirm();
   });
+  const claimAutoCb = $("claimAuto");
+  if (claimAutoCb) {
+    try { if (localStorage.getItem(CLAIM_AUTO_KEY) === "0") claimAutoCb.checked = false; } catch (e) {}
+    claimAutoCb.addEventListener("change", () => {
+      try { localStorage.setItem(CLAIM_AUTO_KEY, claimAutoCb.checked ? "1" : "0"); } catch (e) {}
+      syncClaimAuto();
+      if (claimAutoCb.checked) refreshClaimCounts(true);
+    });
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && claimAutoCb && claimAutoCb.checked) refreshClaimCounts(true);
+  });
+  syncClaimAuto();
   syncClaimPresets();
 
   // ---------- 云配置加载 ----------
