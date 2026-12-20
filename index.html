@@ -45,11 +45,20 @@
   #claimMsg.err { color: #d83931; }
   #claimMsg.ok { color: #178a3e; }
   #claimConfirm { margin-top: 6px; padding: 8px 10px; background: #fff7e6; border: 1px solid #ffd591; border-radius: 4px; font-size: 12px; }
+  .claim-types { display: flex; gap: 8px; margin-top: 4px; }
+  .claim-type { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 8px; border: 1px solid #d0d3d6; border-radius: 6px; background: #fff; text-align: left; }
+  .claim-type b { font-size: 13px; color: #1f2329; }
+  .claim-type span { font-size: 11px; color: #8a8f99; }
+  .claim-type em { font-style: normal; font-size: 12px; font-weight: 600; color: #1664ff; }
+  .claim-type.active { border-color: #1664ff; background: #f0f6ff; box-shadow: inset 0 0 0 1px #1664ff; }
+  .claim-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+  .claim-preset { padding: 4px 9px; font-size: 12px; background: #e8eaed; color: #1f2329; }
+  .claim-preset.active { background: #1664ff; color: #fff; }
 </style>
 </head>
 <body>
   <div class="hdr">
-    <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.5.0</span></h1>
+    <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.6.0</span></h1>
     <div class="hdr-right">
       <span id="weatherTip">天气寒冷，各位请注意保暖！</span>
       <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
@@ -130,21 +139,40 @@
   <hr>
   <div class="sec">预刷数据集直接领取（批量）</div>
   <div id="claimWarn" style="color:#d83931;font-size:12px;margin:4px 0;font-weight:600;">该功能处于待开发状态，请小心使用</div>
-  <div class="hint">仅针对预刷数据集（预刷池）</div>
+  <label>数据集分类（只领行车集 / 泊车集）</label>
+  <div class="claim-types" id="claimTypeBox">
+    <button type="button" class="claim-type active" data-type="driving">
+      <b>行车集</b><span>行车 OCC 真值预刷</span><em id="cntDriving">可用 -- 条</em>
+    </button>
+    <button type="button" class="claim-type" data-type="parking">
+      <b>泊车集</b><span>泊车 OCC 真值预刷</span><em id="cntParking">可用 -- 条</em>
+    </button>
+  </div>
+  <div class="row" style="margin-top:4px">
+    <button id="claimRefresh" type="button" style="padding:4px 10px;font-size:12px">刷新两类库存</button>
+    <span id="claimPoolInfo" class="hint"></span>
+  </div>
   <label>领取范围</label>
   <div class="opts" id="claimScopeBox">
     <label><input type="radio" name="claimScope" value="0" checked>待质检（默认，qualityStatus=0）</label>
     <label><input type="radio" name="claimScope" value="045">全部可领（待质检 / 待复检等，0/4/5）</label>
   </div>
-  <label for="claimCount">领取数量（跨页自动凑够，每批最多 200 条提交）</label>
+  <label for="claimCount">领取数量（常用 100 / 200 条，跨页自动凑够，每批最多 200 条提交）</label>
   <div class="row" style="margin-top:0">
-    <input id="claimCount" type="number" min="1" step="1" value="200" style="width:110px">
-    <button id="claimQuery" type="button">查可用数量</button>
-    <span id="claimPoolInfo" class="hint"></span>
+    <div class="claim-presets" id="claimPresets">
+      <button type="button" class="claim-preset" data-n="100">100 条</button>
+      <button type="button" class="claim-preset" data-n="200">200 条</button>
+      <button type="button" class="claim-preset" data-n="500">500 条</button>
+    </div>
+    <input id="claimCount" type="number" min="1" step="1" value="100" style="width:90px">
   </div>
   <div class="row">
     <button id="claimBtn" class="primary" type="button">直接领取</button>
     <span id="claimMsg" class="hint"></span>
+  </div>
+  <div class="row" id="claimCopyRow" hidden>
+    <button id="claimCopyNames" type="button">复制本次领取名称</button>
+    <span id="claimCopyMsg" class="hint"></span>
   </div>
   <div id="claimConfirm" hidden>
     <div id="claimConfirmText"></div>
