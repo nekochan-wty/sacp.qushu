@@ -1086,6 +1086,24 @@
     if (savedPanel === "panelClaim") switchPanel(savedPanel);
   } catch (e) {}
 
+  let lastSnowAt = 0, lastSnowX = 0, lastSnowY = 0;
+  document.addEventListener("mousemove", (ev) => {
+    const now = Date.now();
+    const moved = Math.hypot(ev.clientX - lastSnowX, ev.clientY - lastSnowY);
+    if (now - lastSnowAt < 70 || moved < 18) return;
+    lastSnowAt = now; lastSnowX = ev.clientX; lastSnowY = ev.clientY;
+    const old = document.querySelectorAll(".snow-trail");
+    if (old.length > 30) old[0].remove();
+    const flake = document.createElement("span");
+    flake.className = "snow-trail";
+    flake.textContent = "❄";
+    flake.style.left = ev.clientX + "px";
+    flake.style.top = ev.clientY + "px";
+    flake.style.fontSize = (10 + Math.random() * 6) + "px";
+    document.body.appendChild(flake);
+    setTimeout(() => flake.remove(), 900);
+  });
+
   // ---------- 启动：加载配置 → 回填 TOKEN、默认今天、列勾选 ----------
   (async () => {
     const cfgSrc = await loadConfig();
