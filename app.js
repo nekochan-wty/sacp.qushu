@@ -684,45 +684,66 @@
     const j = await sacpPost(token, claimListUrl(), claimListBody(scope, typeKey, 1, 1));
     return Number((j.data || {}).total) || 0;
   }
-  // 从库存中段随机选区：3000 条时避开前 500、后 500，在 500–2500 之间随机取一段；避免总抢最前面的批次
-  function middleClaimRange(total, need) {
-    const t = Math.max(0, Math.floor(Number(total) || 0));
-    if (t <= 0) return { start: 0, end: 0, whole: true };
-    const sideMargin = t > 1000 ? 500 : Math.max(1, Math.floor(t / 4));
-    const rangeStart = Math.min(sideMargin, Math.floor(t / 2));
-    const rangeEnd = Math.max(rangeStart, t - sideMargin);
-    if (need >= rangeEnd - rangeStart) return { start: 0, end: t, whole: true };
-    const maxStart = rangeEnd - Math.min(need, rangeEnd - rangeStart);
-    const startIdx = rangeStart + Math.floor(Math.random() * Math.max(1, maxStart - rangeStart + 1));
-    return { start: startIdx, end: Math.min(t, startIdx + need), whole: false };
+  // 以库存中间点为基准，先取中间，再向左、向右交替扩散；避免一上来就扫最前面那批
+  function centerClaimOrder(total, index) {
+    const center = Math.max(0, Math.floor((total - 1) / 2));
+    const dist = Math.abs(index - center);
+    return dist * 2 + (index > center ? 1 : 0);
   }
-  // 跨页从随机中段凑够 need 条（每页最多 500）；只收当前分类的数据，避免分类筛选失效时领错
+  function orderedCenterPages(centerPage, pageCount) {
+    const pages = [];
+    const center = Math.min(centerPage, pageCount);
+    pages.push(center);
+    for (let d = 1; d <= pageCount; d++) {
+      if (center - d >= 1) pages.push(center - d);
+      if (center + d <= pageCount) pages.push(center + d);
+    }
+    return pages;
+  }
+  // 跨页从中间向两侧凑够 need 条（每页最多 500）；只收当前分类的数据，避免分类筛选失效时领错
   async function fetchClaimItems(token, typeKey, scope, need, totalHint) {
     const pageSize = Math.min(500, Math.max(1, Number(CFG.claimPageSize) || DEFAULT_CONFIG.claimPageSize));
-    const range = middleClaimRange(totalHint, need);
-    const items = [];
+    const needN = Math.max(1, Math.floor(Number(need) || 1));
+    let total = Math.max(0, Math.floor(Number(totalHint) || 0));
+    const whole = total <= 0 || needN >= total;
+    const collected = new Map();
     const seen = new Set();
-    let total = Number(totalHint) || null;
-    const startPage = range.end > 0 ? Math.floor(range.start / pageSize) + 1 : 1;
-    const endPage = range.end > 0 ? Math.ceil(range.end / pageSize) : 1;
-    for (let page = startPage; page <= endPage; page++) {
+    let pageCount = Math.max(1, Math.ceil(total / pageSize));
+    const center = Math.max(0, Math.floor((total - 1) / 2));
+    const centerPage = total > 0 ? Math.floor(center / pageSize) + 1 : 1;
+    const pages = whole
+      ? Array.from({ length: pageCount }, (_, i) => i + 1)
+      : orderedCenterPages(centerPage, pageCount);
+
+    for (const page of pages) {
       const j = await sacpPost(token, claimListUrl(), claimListBody(scope, typeKey, page, pageSize));
       const d = j.data || {};
-      if (total == null) total = Number(d.total) || 0;
+      if (!total) total = Number(d.total) || 0;
+      pageCount = Math.max(1, Math.ceil(total / pageSize));
       const list = d.list || [];
       if (!list.length) break;
       list.forEach((x, idx) => {
         const globalIndex = (page - 1) * pageSize + idx;
-        if (globalIndex < range.start || globalIndex >= range.end) return;
         if (x && x.id != null && !seen.has(x.id) && isItemOfType(x, typeKey)) {
           seen.add(x.id);
-          items.push({ id: x.id, name: x.datasetName || x.name || "" });
+          collected.set(x.id, { id: x.id, name: x.datasetName || x.name || "", idx: globalIndex });
         }
       });
-      if (items.length >= need) break;
+      if (!whole && collected.size >= needN) break;
       if (list.length < pageSize) break;
     }
-    return { items, total: total == null ? 0 : total, range };
+
+    const eligible = [...collected.values()].sort(
+      (a, b) => centerClaimOrder(total, a.idx) - centerClaimOrder(total, b.idx)
+    );
+    const items = whole ? eligible : eligible.slice(0, needN);
+    const range = {
+      whole,
+      center,
+      start: items.length ? items[0].idx : 0,
+      end: items.length ? items[items.length - 1].idx : 0
+    };
+    return { items, total, range };
   }
   // 按每批 200 条提交领取（只领预刷数据集 dataType=2）
   async function submitClaim(token, ids) {
@@ -865,14 +886,17 @@
     $("claimBtn").disabled = true;
     $("claimRefresh").disabled = true;
     try {
-      claimSetMsg("正在拉取" + info.name + "中段随机数据…");
+      claimSetMsg("正在拉取" + info.name + "中间扩散数据…");
       const r = await fetchClaimItems(token, p.type, p.scope, p.count, CLAIM_COUNTS[p.type] ?? p.available);
       if (!r.items.length) {
         throw new Error(`未凑到${info.name}可领取的数据，已取消（未提交）`);
       }
       const claimed = r.items;
       if (r.range && !r.range.whole) {
-        claimSetMsg(`已从库存第 ${r.range.start + 1}–${r.range.end} 条随机选区，准备提交 ${claimed.length} 条；`);
+        claimSetMsg(`已从库存中间点（第 ${r.range.center + 1} 条）向两侧选取，准备提交 ${claimed.length} 条；`);
+      }
+      if (r.range && r.range.whole) {
+        claimSetMsg(`库存少于申请数量，按当前实际剩余领取 ${claimed.length} 条；`);
       }
       if (claimed.length < p.count) {
         claimSetMsg(`当前只凑到 ${claimed.length} 条${info.name}，将按实际数量提交；`);
