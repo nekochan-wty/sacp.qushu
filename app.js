@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.6.3";
+  const VERSION = "2.6.4";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -684,29 +684,45 @@
     const j = await sacpPost(token, claimListUrl(), claimListBody(scope, typeKey, 1, 1));
     return Number((j.data || {}).total) || 0;
   }
-  // 跨页凑够 need 条（每页最多 500）；只收当前分类的数据，避免分类筛选失效时领错
-  async function fetchClaimItems(token, typeKey, scope, need) {
+  // 从库存中段随机选区：3000 条时避开前 500、后 500，在 500–2500 之间随机取一段；避免总抢最前面的批次
+  function middleClaimRange(total, need) {
+    const t = Math.max(0, Math.floor(Number(total) || 0));
+    if (t <= 0) return { start: 0, end: 0, whole: true };
+    const sideMargin = t > 1000 ? 500 : Math.max(1, Math.floor(t / 4));
+    const rangeStart = Math.min(sideMargin, Math.floor(t / 2));
+    const rangeEnd = Math.max(rangeStart, t - sideMargin);
+    if (need >= rangeEnd - rangeStart) return { start: 0, end: t, whole: true };
+    const maxStart = rangeEnd - Math.min(need, rangeEnd - rangeStart);
+    const startIdx = rangeStart + Math.floor(Math.random() * Math.max(1, maxStart - rangeStart + 1));
+    return { start: startIdx, end: Math.min(t, startIdx + need), whole: false };
+  }
+  // 跨页从随机中段凑够 need 条（每页最多 500）；只收当前分类的数据，避免分类筛选失效时领错
+  async function fetchClaimItems(token, typeKey, scope, need, totalHint) {
     const pageSize = Math.min(500, Math.max(1, Number(CFG.claimPageSize) || DEFAULT_CONFIG.claimPageSize));
+    const range = middleClaimRange(totalHint, need);
     const items = [];
     const seen = new Set();
-    let total = null;
-    for (let page = 1; items.length < need; page++) {
+    let total = Number(totalHint) || null;
+    const startPage = range.end > 0 ? Math.floor(range.start / pageSize) + 1 : 1;
+    const endPage = range.end > 0 ? Math.ceil(range.end / pageSize) : 1;
+    for (let page = startPage; page <= endPage; page++) {
       const j = await sacpPost(token, claimListUrl(), claimListBody(scope, typeKey, page, pageSize));
       const d = j.data || {};
       if (total == null) total = Number(d.total) || 0;
       const list = d.list || [];
       if (!list.length) break;
-      for (const x of list) {
+      list.forEach((x, idx) => {
+        const globalIndex = (page - 1) * pageSize + idx;
+        if (globalIndex < range.start || globalIndex >= range.end) return;
         if (x && x.id != null && !seen.has(x.id) && isItemOfType(x, typeKey)) {
           seen.add(x.id);
           items.push({ id: x.id, name: x.datasetName || x.name || "" });
-          if (items.length >= need) break;
         }
-      }
+      });
+      if (items.length >= need) break;
       if (list.length < pageSize) break;
-      if (page >= 10000) break;
     }
-    return { items, total: total == null ? 0 : total };
+    return { items, total: total == null ? 0 : total, range };
   }
   // 按每批 200 条提交领取（只领预刷数据集 dataType=2）
   async function submitClaim(token, ids) {
@@ -847,12 +863,15 @@
     $("claimBtn").disabled = true;
     $("claimRefresh").disabled = true;
     try {
-      claimSetMsg("正在拉取" + info.name + "待领取数据列表…");
-      const r = await fetchClaimItems(token, p.type, p.scope, p.count);
+      claimSetMsg("正在拉取" + info.name + "中段随机数据…");
+      const r = await fetchClaimItems(token, p.type, p.scope, p.count, CLAIM_COUNTS[p.type] ?? p.available);
       if (!r.items.length) {
         throw new Error(`未凑到${info.name}可领取的数据，已取消（未提交）`);
       }
       const claimed = r.items;
+      if (r.range && !r.range.whole) {
+        claimSetMsg(`已从库存第 ${r.range.start + 1}–${r.range.end} 条随机选区，准备提交 ${claimed.length} 条；`);
+      }
       if (claimed.length < p.count) {
         claimSetMsg(`当前只凑到 ${claimed.length} 条${info.name}，将按实际数量提交；`);
       }
