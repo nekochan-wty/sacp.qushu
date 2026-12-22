@@ -954,12 +954,8 @@
     claimAutoCb.addEventListener("change", () => {
       try { localStorage.setItem(CLAIM_AUTO_KEY, claimAutoCb.checked ? "1" : "0"); } catch (e) {}
       syncClaimAuto();
-      if (claimAutoCb.checked) refreshClaimCounts(true);
     });
   }
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && claimAutoCb && claimAutoCb.checked) refreshClaimCounts(true);
-  });
   syncClaimAuto();
   syncClaimPresets();
 
@@ -1081,7 +1077,6 @@
       if (el) el.hidden = id !== panelId;
     });
     try { localStorage.setItem("sacp_active_panel", panelId); } catch (e) {}
-    if (panelId === "panelClaim") refreshClaimCounts(true);
   }
   document.querySelectorAll(".tab").forEach(btn => {
     btn.addEventListener("click", () => switchPanel(btn.dataset.panel));
