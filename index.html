@@ -11,9 +11,10 @@
   @keyframes snowfall { from { transform: translateY(-8%); } to { transform: translateY(8%); } }
   body > * { position: relative; z-index: 1; }
   h1 { font-size: 15px; margin: 0; color: #fff; letter-spacing: .3px; }
-  .hdr { display: flex; align-items: flex-start; justify-content: space-between; margin: 0 0 10px; gap: 8px; background: linear-gradient(135deg, #334155 0%, #475569 100%); color: #fff; border-radius: 14px; padding: 12px 14px; box-shadow: 0 6px 18px rgba(51,65,85,.18); }
+  .hdr { display: flex; align-items: flex-start; justify-content: space-between; margin: 0 0 10px; gap: 8px; background: linear-gradient(135deg, #1e3a5f 0%, #2563eb 100%); color: #fff; border-radius: 14px; padding: 12px 14px; box-shadow: 0 6px 18px rgba(37,99,235,.22); }
   .hdr-right { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; }
-  #weatherTip { font-size: 11px; color: #ffe7d6; white-space: nowrap; }
+  #verTag { color: #dbeafe; }
+  #weatherTip { font-size: 11px; color: #dbeafe; white-space: nowrap; }
   #logBtn { background: transparent; color: #fff; font-size: 12px; padding: 0 2px; }
   #logBtn:hover { text-decoration: underline; filter: none; }
   #noticeModal { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 9999; }
@@ -61,7 +62,7 @@
   .claim-preset { padding: 4px 9px; font-size: 12px; background: #e8eaed; color: #1f2329; }
   .claim-preset.active { background: #177245; color: #fff; }
   .tabs { display: flex; gap: 8px; margin: 2px 0 10px; }
-  .tab { flex: 1; padding: 7px 10px; border: 1px solid #cfe3d8; background: rgba(255,255,255,.82); color: #1f2329; font-weight: 600; text-align: center; border-radius: 10px; }
+  .tab { flex: 1; padding: 7px 10px; border: 1px solid #d8e2f1; background: rgba(255,255,255,.82); color: #1f2329; font-weight: 600; text-align: center; border-radius: 10px; }
   .tab.active { background: linear-gradient(135deg, #2563eb, #1e40af); color: #fff; border-color: #2563eb; }
   .panel[hidden] { display: none; }
   .snow-follower { position: fixed; left: 0; top: 0; pointer-events: none; z-index: 9998; font-size: 16px; color: #2f80ed; text-shadow: 0 0 6px #fff, 0 1px 2px rgba(47,128,237,.35); opacity: .9; }
