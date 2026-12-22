@@ -1146,13 +1146,13 @@
   // ---------- 启动：加载配置 → 回填 TOKEN、默认今天、列勾选 ----------
   (async () => {
     const cfgSrc = await loadConfig();
+    applyConfigUI(cfgSrc);
     let savedTok = "";
     try { const r = await extSend("sacp-saved-token"); savedTok = (r && r.token) || ""; } catch (e) {}
     $("token").value = savedTok || DEFAULT_TOKEN;
     const td = fmtDay(new Date());
     $("pullDate").value = td;
     $("ledgerDate").value = td;
-    applyConfigUI(cfgSrc);
     if (await autoGetToken(false)) refreshClaimCounts(true);
   })();
 })();
