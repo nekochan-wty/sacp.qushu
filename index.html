@@ -54,17 +54,25 @@
   .claim-presets { display: flex; gap: 6px; flex-wrap: wrap; }
   .claim-preset { padding: 4px 9px; font-size: 12px; background: #e8eaed; color: #1f2329; }
   .claim-preset.active { background: #1664ff; color: #fff; }
+  .tabs { display: flex; gap: 8px; margin: 2px 0 10px; }
+  .tab { flex: 1; padding: 7px 10px; border: 1px solid #d0d3d6; background: #f5f6f7; color: #1f2329; font-weight: 600; text-align: center; }
+  .tab.active { background: #1664ff; color: #fff; border-color: #1664ff; }
+  .panel[hidden] { display: none; }
 </style>
 </head>
 <body>
   <div class="hdr">
-    <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.6.4</span></h1>
+    <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.6.5</span></h1>
     <div class="hdr-right">
       <span id="weatherTip">天气寒冷，各位请注意保暖！</span>
       <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
     </div>
   </div>
   <div id="cloudNote" class="hint" style="margin:0 0 4px;"></div>
+  <div class="tabs" role="tablist">
+    <button type="button" class="tab active" data-panel="panelQuality">质检取数</button>
+    <button type="button" class="tab" data-panel="panelClaim">数据领取</button>
+  </div>
   <div id="noticeModal" hidden>
     <div class="notice-box">
       <h2>更新日志</h2>
@@ -81,8 +89,7 @@
     <span id="tokMsg" class="hint"></span>
   </div>
 
-  <hr>
-
+  <section id="panelQuality" class="panel">
   <div class="sec">① 拉取条件</div>
   <label for="pullDate">日期（选「完成」时按这天的完成时间 finishTime 筛；默认今天）</label>
   <input id="pullDate" type="date">
@@ -135,8 +142,9 @@
       <span id="dlMsg" class="hint"></span>
     </div>
   </div>
+  </section>
 
-  <hr>
+  <section id="panelClaim" class="panel" hidden>
   <div class="sec">预刷数据集直接领取（批量）</div>
   <div id="claimWarn" style="color:#d83931;font-size:12px;margin:4px 0;font-weight:600;">该功能处于待开发状态，请小心使用</div>
   <label>数据集分类（只领行车集 / 泊车集）</label>
@@ -182,6 +190,7 @@
       <button id="claimCancelBtn" type="button">取消</button>
     </div>
   </div>
+  </section>
 
   <script>
   // 给脚本加时间戳，避免浏览器缓存旧版 app.js / xlsx-lite.js
