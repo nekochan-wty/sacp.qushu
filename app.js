@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.7.0";
+  const VERSION = "2.7.1225圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -50,8 +50,8 @@
     ],
     defaultFmt: "xlsx",      // 打开弹窗默认选中的导出格式
     fontName: "Arial",       // 导出 xlsx 字体（腾讯文档默认字体）
-    smallFontCols: ["taskTypeName", "version"], // 这些列导出统一用 9 号字
-    fontSizes: { date: 10, datasetName: 10, taskTypeName: 9, version: 9, qualityUserName: 10 }, // 按列指定导出字号（未列出的列 11 号）
+    smallFontCols: ["taskTypeName", "version", "qualityStatusDesc"], // 这些列导出统一用 9 号字
+    fontSizes: { date: 10, datasetName: 10, taskTypeName: 9, version: 9, qualityUserName: 10, qualityStatusDesc: 9 }, // 按列指定导出字号（未列出的列 11 号）
     colAligns: { qualityUserName: "center" }, // 按列指定水平对齐（center 居中）
     latestVersion: "",       // 云端最新版本号；比本地大时弹窗提示「发现新版本」
     notice: "",              // 最新公告文案（打开弹窗提示）
@@ -1088,12 +1088,12 @@
   } catch (e) {}
 
   function makeBackgroundSnow() {
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 36; i++) {
       const flake = document.createElement("span");
       flake.className = "snow-bg";
       flake.textContent = "✻";
       flake.style.left = Math.random() * 100 + "vw";
-      flake.style.fontSize = (8 + Math.random() * 7) + "px";
+      flake.style.fontSize = (10 + Math.random() * 7) + "px";
       flake.style.animationDuration = (7 + Math.random() * 8) + "s";
       flake.style.animationDelay = (-Math.random() * 10) + "s";
       flake.style.setProperty("--sway", (Math.random() * 40 - 20) + "px");
