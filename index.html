@@ -204,7 +204,7 @@
     <label><input type="radio" name="claimScope" value="0" checked>待质检（默认，qualityStatus=0）</label>
     <label><input type="radio" name="claimScope" value="045">全部可领（待质检 / 待复检等，0/4/5）</label>
   </div>
-  <label for="claimCount">领取数量（从库存中段随机选区；常用 100 / 200 条，跨页自动凑够，每批最多 200 条提交）</label>
+  <label for="claimCount">领取数量（从库存中间点向两侧选取；库存不足时按实际剩余领取，跨页自动凑够，每批最多 200 条提交）</label>
   <div class="row" style="margin-top:0">
     <div class="claim-presets" id="claimPresets">
       <button type="button" class="claim-preset" data-n="100">100 条</button>
