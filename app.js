@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.6.4";
+  const VERSION = "2.6.5";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -791,6 +791,8 @@
     if (!cb || !cb.checked) return;
     CLAIM_AUTO_TIMER = setInterval(() => {
       if (document.hidden) return;
+      const claimPanel = $("panelClaim");
+      if (claimPanel && claimPanel.hidden) return;
       if ($("claimConfirmBtn") && $("claimConfirmBtn").disabled) return;
       refreshClaimCounts(true);
     }, 30000);
@@ -1071,6 +1073,23 @@
     hideNotice();
   });
   $("logBtn").addEventListener("click", () => showNotice(true));
+
+  function switchPanel(panelId) {
+    document.querySelectorAll(".tab").forEach(btn => btn.classList.toggle("active", btn.dataset.panel === panelId));
+    ["panelQuality", "panelClaim"].forEach(id => {
+      const el = $(id);
+      if (el) el.hidden = id !== panelId;
+    });
+    try { localStorage.setItem("sacp_active_panel", panelId); } catch (e) {}
+    if (panelId === "panelClaim") refreshClaimCounts(true);
+  }
+  document.querySelectorAll(".tab").forEach(btn => {
+    btn.addEventListener("click", () => switchPanel(btn.dataset.panel));
+  });
+  try {
+    const savedPanel = localStorage.getItem("sacp_active_panel");
+    if (savedPanel === "panelClaim") switchPanel(savedPanel);
+  } catch (e) {}
 
   // ---------- 启动：加载配置 → 回填 TOKEN、默认今天、列勾选 ----------
   (async () => {
