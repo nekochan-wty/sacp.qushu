@@ -1087,22 +1087,60 @@
     if (savedPanel === "panelClaim") switchPanel(savedPanel);
   } catch (e) {}
 
+  function makeBackgroundSnow() {
+    for (let i = 0; i < 22; i++) {
+      const flake = document.createElement("span");
+      flake.className = "snow-bg";
+      flake.textContent = "✻";
+      flake.style.left = Math.random() * 100 + "vw";
+      flake.style.fontSize = (8 + Math.random() * 7) + "px";
+      flake.style.animationDuration = (7 + Math.random() * 8) + "s";
+      flake.style.animationDelay = (-Math.random() * 10) + "s";
+      flake.style.setProperty("--sway", (Math.random() * 40 - 20) + "px");
+      document.body.appendChild(flake);
+    }
+  }
+  makeBackgroundSnow();
+
   let lastSnowAt = 0, lastSnowX = 0, lastSnowY = 0;
+  const snowFollower = document.createElement("span");
+  snowFollower.className = "snow-follower";
+  snowFollower.textContent = "✻";
+  snowFollower.hidden = true;
+  document.body.appendChild(snowFollower);
+  let snowTargetX = 0, snowTargetY = 0, snowX = 0, snowY = 0, snowFirst = true;
+  function animateSnow() {
+    if (!snowFollower.hidden) {
+      snowX += (snowTargetX - snowX) * 0.25;
+      snowY += (snowTargetY - snowY) * 0.25;
+      snowFollower.style.transform = `translate(${snowX}px, ${snowY}px) translate(-50%, -50%)`;
+    }
+    requestAnimationFrame(animateSnow);
+  }
+  requestAnimationFrame(animateSnow);
   document.addEventListener("mousemove", (ev) => {
+    snowTargetX = ev.clientX; snowTargetY = ev.clientY;
+    if (snowFirst) { snowX = ev.clientX; snowY = ev.clientY; snowFirst = false; }
+    snowFollower.hidden = false;
     const now = Date.now();
     const moved = Math.hypot(ev.clientX - lastSnowX, ev.clientY - lastSnowY);
-    if (now - lastSnowAt < 70 || moved < 18) return;
+    if (now - lastSnowAt < 50 || moved < 10) return;
     lastSnowAt = now; lastSnowX = ev.clientX; lastSnowY = ev.clientY;
     const old = document.querySelectorAll(".snow-trail");
-    if (old.length > 30) old[0].remove();
-    const flake = document.createElement("span");
-    flake.className = "snow-trail";
-    flake.textContent = "❄";
-    flake.style.left = ev.clientX + "px";
-    flake.style.top = ev.clientY + "px";
-    flake.style.fontSize = (10 + Math.random() * 6) + "px";
-    document.body.appendChild(flake);
-    setTimeout(() => flake.remove(), 900);
+    if (old.length > 50) old[0].remove();
+    const dropTrailFlake = (x, y, size) => {
+      const flake = document.createElement("span");
+      flake.className = "snow-trail";
+      flake.textContent = "✻";
+      flake.style.left = x + "px";
+      flake.style.top = y + "px";
+      flake.style.fontSize = size + "px";
+      flake.style.setProperty("--drift", (Math.random() * 16 - 8) + "px");
+      document.body.appendChild(flake);
+      setTimeout(() => flake.remove(), 1100);
+    };
+    dropTrailFlake(ev.clientX, ev.clientY, 11 + Math.random() * 6);
+    dropTrailFlake(ev.clientX + Math.random() * 12 - 6, ev.clientY + Math.random() * 10 - 4, 8 + Math.random() * 4);
   });
 
   // ---------- 启动：加载配置 → 回填 TOKEN、默认今天、列勾选 ----------
