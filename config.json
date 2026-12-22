@@ -49,21 +49,23 @@
   "fontName": "Arial",
   "smallFontCols": [
     "taskTypeName",
-    "version"
+    "version",
+    "qualityStatusDesc"
   ],
   "fontSizes": {
     "date": 10,
     "datasetName": 10,
     "taskTypeName": 9,
     "version": 9,
-    "qualityUserName": 10
+    "qualityUserName": 10,
+    "qualityStatusDesc": 9
   },
-  "latestVersion": "2.7.0",
-  "notice": "目前数据领取已完善，后续有bug请及时与天猫精灵联系，这个家没你不行。",
+  "latestVersion": "2.7.1225圣诞特别版",
+  "notice": "【2.7.1225圣诞特别版】目前数据领取已完善，后续有bug请及时与天猫精灵联系，这个家没你不行。",
   "changelog": [
     {
-      "version": "2.7.0",
-      "text": "圣诞节主题界面优化：顶部改为红绿渐变卡片，标签、按钮、分类卡片和输入框统一节日配色；背景为暖白浅绿渐变，并增加两层缓慢飘动的浅色雪点；原有取数与领取功能不变。"
+      "version": "2.7.1225圣诞特别版",
+      "text": "圣诞特别版：保留飘落雪花，其余节日装饰已移除；导出表格「质检状态」列字号改为 9 号；数据领取与取数功能不变。"
     },
     {
       "version": "2.6.5",
