@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.6.1";
+  const VERSION = "2.6.2";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -854,14 +854,9 @@
       renderClaimCounts();
       $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
       if (total <= 0) { claimSetMsg(`${info.name}当前没有可领取的数据`, "err"); return; }
-      if (n > total) {
-        const other = type === "driving" ? "parking" : "driving";
-        const oc = CLAIM_COUNTS[other];
-        claimSetMsg(`要领取 ${n} 条，但${info.name}当前只有 ${total} 条` + (oc != null ? `（${CLAIM_TYPES[other].name}有 ${oc} 条）` : ""), "err");
-        return;
-      }
-      CLAIM_PENDING = { type, scope, count: n };
-      $("claimConfirmText").textContent = `将直接从预刷池领取：${info.name}（${info.full}）· ${claimScopeName(scope)} · ${n} 条（当前可用 ${total} 条）。提交后会锁进当前 TOKEN 对应账号，确定吗？`;
+      const effectiveCount = Math.min(n, total);
+      CLAIM_PENDING = { type, scope, count: effectiveCount, requested: n, available: total };
+      $("claimConfirmText").textContent = `将直接从预刷池领取：${info.name}（${info.full}）· ${claimScopeName(scope)} · 最多 ${effectiveCount} 条（当前可用 ${total} 条${n > total ? `，少于填写的 ${n} 条，将按可用数量领取` : ""}）。提交后会锁进当前 TOKEN 对应账号，确定吗？`;
       $("claimConfirm").hidden = false;
       claimSetMsg("请确认后提交", "");
     } catch (e) {
@@ -883,11 +878,15 @@
     try {
       claimSetMsg("正在拉取" + info.name + "待领取数据列表…");
       const r = await fetchClaimItems(token, p.type, p.scope, p.count);
-      if (r.items.length < p.count) {
-        throw new Error(`池子只凑到 ${r.items.length} 条${info.name}，少于要领取的 ${p.count} 条，已取消（未提交）`);
+      if (!r.items.length) {
+        throw new Error(`未凑到${info.name}可领取的数据，已取消（未提交）`);
       }
-      const res = await submitClaim(token, r.items.map(x => x.id));
-      CLAIM_LAST_NAMES = r.items.map(x => x.name).filter(Boolean);
+      const claimed = r.items;
+      if (claimed.length < p.count) {
+        claimSetMsg(`当前只凑到 ${claimed.length} 条${info.name}，将按实际数量提交；`);
+      }
+      const res = await submitClaim(token, claimed.map(x => x.id));
+      CLAIM_LAST_NAMES = claimed.map(x => x.name).filter(Boolean);
       if (CLAIM_LAST_NAMES.length) {
         $("claimCopyRow").hidden = false;
         $("claimCopyNames").textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
