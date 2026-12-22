@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>SACP 质检取数</title>
+<link rel="icon" href='data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 28"><path d="M12 1l3 5H9z" fill="%23fde047"/><path d="M12 4L4 14h16z" fill="%23166534"/><path d="M12 9L2 20h20z" fill="%2315803d"/><rect x="10" y="20" width="4" height="5" fill="%2378350f"/><circle cx="8" cy="13" r="1.3" fill="%23ef4444"/><circle cx="15" cy="16" r="1.3" fill="%23fff7ed"/></svg>'>
 <style>
   body { max-width: 560px; margin: 0 auto; padding: 18px 20px 28px; font: 13px/1.5 "Microsoft YaHei", system-ui, sans-serif; color: #1f2329; background: linear-gradient(180deg, #fffaf5 0%, #f6f7f2 100%); }
   body::before, body::after { content: ""; position: fixed; inset: -15% 0; pointer-events: none; z-index: 0; opacity: .28; }
@@ -54,6 +55,7 @@
   table.st th { background: #f5f6f7; font-weight: 600; }
   .opts label { display: flex; align-items: center; gap: 6px; margin: 4px 0; font-size: 13px; color: #1f2329; cursor: pointer; }
   .opts input { margin: 0; }
+  input[type=checkbox], input[type=radio] { accent-color: #b91c1c; }
   #statusFilter { display: flex; flex-wrap: wrap; gap: 2px 14px; }
   #cols { display: flex; flex-wrap: wrap; gap: 2px 12px; }
   #preview { margin-top: 8px; padding: 6px 8px; background: rgba(255,255,255,.72); border: 1px solid #e3efe8; border-radius: 8px; font-size: 12px; white-space: pre-line; }
@@ -76,10 +78,10 @@
   .tab { flex: 1; padding: 7px 10px; border: 1px solid #d9e7dd; background: rgba(255,255,255,.82); color: #1f2329; font-weight: 600; text-align: center; border-radius: 10px; }
   .tab.active { background: linear-gradient(135deg, #b91c1c, #7f1d1d); color: #fff; border-color: #b91c1c; }
   .panel[hidden] { display: none; }
-  .snow-follower { position: fixed; left: 0; top: 0; pointer-events: none; z-index: 9998; font-size: 16px; color: #2f80ed; text-shadow: 0 0 6px #fff, 0 1px 2px rgba(47,128,237,.35); opacity: .9; }
-  .snow-bg { position: fixed; top: -16px; pointer-events: none; z-index: 0; color: #7db9e8; text-shadow: 0 0 5px #fff, 0 0 2px #fff; animation: snowBg linear infinite; }
+  .snow-follower { position: fixed; left: 0; top: 0; pointer-events: none; z-index: 9998; font-size: 16px; color: #ffffff; text-shadow: 0 0 6px #fff, 0 1px 2px rgba(191,219,254,.55); opacity: .95; }
+  .snow-bg { position: fixed; top: -16px; pointer-events: none; z-index: 0; color: #dbeafe; text-shadow: 0 0 5px #fff, 0 0 2px #fff; animation: snowBg linear infinite; }
   @keyframes snowBg { 0% { transform: translate3d(0, -20px, 0) rotate(0deg); opacity: 0; } 10% { opacity: .9; } 90% { opacity: .85; } 100% { transform: translate3d(var(--sway, 12px), 110vh, 0) rotate(180deg); opacity: 0; } }
-  .snow-trail { position: fixed; pointer-events: none; z-index: 9998; font-size: 13px; color: #69b7ff; text-shadow: 0 0 5px #fff, 0 0 2px #fff; animation: snowTrail 1.1s ease-out forwards; }
+  .snow-trail { position: fixed; pointer-events: none; z-index: 9998; font-size: 13px; color: #bfdbfe; text-shadow: 0 0 5px #fff, 0 0 2px #fff; animation: snowTrail 1.1s ease-out forwards; }
   @keyframes snowTrail { from { opacity: .95; transform: translate(-50%, -50%) translateX(0) scale(.85) rotate(0deg); } to { opacity: 0; transform: translate(-50%, 20px) translateX(var(--drift, 0px)) scale(.55) rotate(24deg); } }
 </style>
 </head>
