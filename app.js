@@ -940,9 +940,10 @@
   });
   $("claimScopeBox").addEventListener("change", () => {
     resetClaimConfirm();
+    CLAIM_COUNTS = { driving: null, parking: null };
+    renderClaimCounts();
     $("claimPoolInfo").textContent = "";
     claimSetMsg("");
-    refreshClaimCounts(true);
   });
   $("claimCount").addEventListener("input", () => {
     syncClaimPresets();
