@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.6.2";
+  const VERSION = "2.6.3";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -839,36 +839,7 @@
     }
   });
 
-  $("claimBtn").addEventListener("click", async () => {
-    const token = getToken();
-    if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
-    const n = parseInt($("claimCount").value, 10);
-    if (!(n > 0)) { claimSetMsg("领取数量必须是正整数", "err"); return; }
-    const type = CLAIM_TYPE, info = CLAIM_TYPES[type], scope = claimScopeVal();
-    resetClaimConfirm();
-    $("claimBtn").disabled = true;
-    claimSetMsg("正在核对" + info.name + "库存…");
-    try {
-      const total = await queryClaimTotal(token, type, scope);
-      CLAIM_COUNTS[type] = total;
-      renderClaimCounts();
-      $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
-      if (total <= 0) { claimSetMsg(`${info.name}当前没有可领取的数据`, "err"); return; }
-      const effectiveCount = Math.min(n, total);
-      CLAIM_PENDING = { type, scope, count: effectiveCount, requested: n, available: total };
-      $("claimConfirmText").textContent = `将直接从预刷池领取：${info.name}（${info.full}）· ${claimScopeName(scope)} · 最多 ${effectiveCount} 条（当前可用 ${total} 条${n > total ? `，少于填写的 ${n} 条，将按可用数量领取` : ""}）。提交后会锁进当前 TOKEN 对应账号，确定吗？`;
-      $("claimConfirm").hidden = false;
-      claimSetMsg("请确认后提交", "");
-    } catch (e) {
-      claimSetMsg("核对失败：" + (e && e.message ? e.message : e), "err");
-    } finally {
-      $("claimBtn").disabled = false;
-    }
-  });
-
-  $("claimConfirmBtn").addEventListener("click", async () => {
-    if (!CLAIM_PENDING) return;
-    const p = CLAIM_PENDING;
+  async function executeClaim(p) {
     const info = CLAIM_TYPES[p.type];
     const token = getToken();
     if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); resetClaimConfirm(); return; }
@@ -895,7 +866,6 @@
       let after = null;
       try { after = await queryClaimTotal(token, p.type, p.scope); } catch (e) {}
       if (after != null) { CLAIM_COUNTS[p.type] = after; renderClaimCounts(); }
-      // 顺手刷新另一类库存，方便决定下一批领哪类
       try {
         const other = p.type === "driving" ? "parking" : "driving";
         CLAIM_COUNTS[other] = await queryClaimTotal(token, other, p.scope);
@@ -912,6 +882,35 @@
       $("claimBtn").disabled = false;
       $("claimRefresh").disabled = false;
     }
+  }
+
+  $("claimBtn").addEventListener("click", async () => {
+    const token = getToken();
+    if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
+    const n = parseInt($("claimCount").value, 10);
+    if (!(n > 0)) { claimSetMsg("领取数量必须是正整数", "err"); return; }
+    const type = CLAIM_TYPE, info = CLAIM_TYPES[type], scope = claimScopeVal();
+    resetClaimConfirm();
+    $("claimBtn").disabled = true;
+    claimSetMsg("正在核对" + info.name + "库存…");
+    try {
+      const total = await queryClaimTotal(token, type, scope);
+      CLAIM_COUNTS[type] = total;
+      renderClaimCounts();
+      $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
+      if (total <= 0) { claimSetMsg(`${info.name}当前没有可领取的数据`, "err"); return; }
+      const effectiveCount = Math.min(n, total);
+      CLAIM_PENDING = { type, scope, count: effectiveCount, requested: n, available: total };
+      await executeClaim(CLAIM_PENDING);
+    } catch (e) {
+      claimSetMsg("核对失败：" + (e && e.message ? e.message : e), "err");
+    } finally {
+      $("claimBtn").disabled = false;
+    }
+  });
+
+  $("claimConfirmBtn").addEventListener("click", async () => {
+    if (CLAIM_PENDING) await executeClaim(CLAIM_PENDING);
   });
 
   $("claimCancelBtn").addEventListener("click", () => {
