@@ -558,6 +558,7 @@
       const nm = tokenOwner(r.token);
       const fromTxt = r.source === "已保存" ? "沿用已保存的" : `来自${r.source || "页面"}`;
       $("tokMsg").textContent = `已自动${userClicked ? "获取" : "更新"} TOKEN（${nm || "已识别"}，${fromTxt}）✓`;
+      refreshTokenQuota(r.token);
       renderPreview();
       return true;
     } catch (e) {
@@ -581,7 +582,7 @@
   $("autoTok").addEventListener("click", async () => {
     $("autoTok").disabled = true;
     try {
-      if (await autoGetToken(true)) { await refreshClaimCounts(true); refreshTokenQuota(getToken()); }
+      if (await autoGetToken(true)) refreshClaimCounts(true);
     } finally { $("autoTok").disabled = false; }
   });
 
@@ -2034,6 +2035,6 @@
     let savedTok = "";
     try { const r = await extSend("sacp-saved-token"); savedTok = (r && r.token) || ""; } catch (e) {}
     $("token").value = savedTok || DEFAULT_TOKEN;
-    if (await autoGetToken(false)) { await refreshClaimCounts(true); refreshTokenQuota(getToken()); }
+    if (await autoGetToken(false)) refreshClaimCounts(true);
   })();
 })();
