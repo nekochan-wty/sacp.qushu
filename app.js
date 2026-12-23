@@ -568,10 +568,16 @@
 
   // ---------- 事件 ----------
   $("autoTok").addEventListener("click", async () => {
-    $("autoTok").disabled = true;
+    const btn = $("autoTok");
+    const original = btn.textContent;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span>获取中…';
     try {
       if (await autoGetToken(true)) refreshClaimCounts(true);
-    } finally { $("autoTok").disabled = false; }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
   });
 
   $("save").addEventListener("click", () => {
