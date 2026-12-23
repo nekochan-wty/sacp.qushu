@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.10.2圣诞特别版";
+  const VERSION = "2.11.0圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -787,6 +787,27 @@
   let CLAIM_AUTO_RUNNING = false;
   let CLAIM_AUTO_STOP = false;
   const CLAIM_AUTO_KEY = "sacp_claim_auto";
+
+  // ---------- 后台挂机：勾选后由扩展另开一个后台标签跑领取循环，关闭弹窗不中断 ----------
+  const CLAIM_BG_PREF = "sacp_claim_bg_pref";
+  const CLAIM_BG = {
+    isBgTab: /[?&]claimbg=1(?:&|$)/.test(location.search),
+    mirror: false,        // 弹窗是否正在镜像后台标签任务
+    hbTimer: null,        // 后台标签 → 扩展 的进度心跳
+    pollTimer: null,      // 弹窗 → 扩展 的状态轮询
+    endReason: "",
+    snap: { status: "idle", type: "", target: 0, accumulated: 0, round: 0, msg: "", cls: "" }
+  };
+  function bgPrefOn() { try { return localStorage.getItem(CLAIM_BG_PREF) === "1"; } catch (e) { return false; } }
+  function bgSetPref(v) { try { localStorage.setItem(CLAIM_BG_PREF, v ? "1" : "0"); } catch (e) {} }
+  // 带超时的扩展消息：无扩展 / 旧壳时快速失败，避免等满 extSend 的 60s
+  function bgRequest(type, payload, timeoutMs) {
+    let timer = null;
+    const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("扩展无响应")), timeoutMs || 4000); });
+    return Promise.race([extSend(type, payload), timeout]).finally(() => clearTimeout(timer));
+  }
+  function bgSync(patch) { Object.assign(CLAIM_BG.snap, patch || {}); }
+
   function claimSetMsg(text, cls) {
     const el = $("claimMsg");
     if (!el) return;
@@ -795,9 +816,11 @@
   }
   function claimAutoSetMsg(text, cls) {
     const el = $("claimAutoMsg");
-    if (!el) return;
-    el.textContent = text || "";
-    el.className = cls || "hint";
+    if (el) {
+      el.textContent = text || "";
+      el.className = cls || "hint";
+    }
+    bgSync({ msg: text || "", cls: cls || "" });
   }
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
   function syncClaimAuthUI() {
@@ -1107,19 +1130,56 @@
     }
   }
 
-  async function runAutoClaim() {
+  // 读取并校验自动领取表单（本地运行与后台挂机启动共用）
+  function readAutoClaimForm() {
     const token = getToken();
-    if (!token) { claimAutoSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
+    if (!token) return { error: "请先粘贴或自动获取 TOKEN" };
     const n = parseInt($("claimCount").value, 10);
     const target = parseInt($("claimTarget").value, 10);
-    if (!(n > 0)) { claimAutoSetMsg("单次领取数量必须是正整数", "err"); return; }
-    if (!(target > 0)) { claimAutoSetMsg("自动领取目标总数必须是正整数", "err"); return; }
-    if (target < n) { claimAutoSetMsg("目标总数不能小于单次领取数量", "err"); return; }
+    if (!(n > 0)) return { error: "单次领取数量必须是正整数" };
+    if (!(target > 0)) return { error: "自动领取目标总数必须是正整数" };
+    if (target < n) return { error: "目标总数不能小于单次领取数量" };
+    return { token, cfg: { type: CLAIM_TYPE, scope: claimScopeVal(), count: n, target } };
+  }
+  // 后台标签：把终态回报给扩展（触发系统通知、写状态）
+  function bgReportDone(status, accumulated, target, msg) {
+    if (!CLAIM_BG.isBgTab) return;
+    if (CLAIM_BG.hbTimer) { clearInterval(CLAIM_BG.hbTimer); CLAIM_BG.hbTimer = null; }
+    bgRequest("sacp-claim-bg-done", {
+      status, accumulated: accumulated || 0, target: target || 0,
+      round: CLAIM_BG.snap.round || 0, msg: msg || ""
+    }, 5000).catch(() => {});
+  }
+  // 后台标签：定时上报进度，并接收扩展的停止指令（下一轮边界生效）
+  function bgStartHeartbeat() {
+    if (!CLAIM_BG.isBgTab) return;
+    if (CLAIM_BG.hbTimer) clearInterval(CLAIM_BG.hbTimer);
+    const beat = async () => {
+      try {
+        const r = await bgRequest("sacp-claim-bg-progress", { ...CLAIM_BG.snap }, 5000);
+        if (r && r.stop) CLAIM_AUTO_STOP = true;
+      } catch (e) {}
+    };
+    beat();
+    CLAIM_BG.hbTimer = setInterval(beat, 2000);
+  }
 
-    const type = CLAIM_TYPE, info = CLAIM_TYPES[type], scope = claimScopeVal();
+  async function runAutoClaim() {
+    const form = readAutoClaimForm();
+    if (form.error) {
+      claimAutoSetMsg(form.error, "err");
+      bgReportDone("error", 0, 0, form.error);
+      return;
+    }
+    const token = form.token;
+    const { type, scope, count: n, target } = form.cfg;
+    const info = CLAIM_TYPES[type];
     CLAIM_AUTO_RUNNING = true;
     CLAIM_AUTO_STOP = false;
     CLAIM_LAST_NAMES = [];
+    CLAIM_BG.endReason = "";
+    bgSync({ status: "running", type, target, accumulated: 0, round: 0, msg: "开始自动领取…", cls: "" });
+    if (CLAIM_BG.isBgTab) bgStartHeartbeat();
     syncClaimAuthUI();
     $("claimBtn").disabled = true;
     $("claimRefresh").disabled = true;
@@ -1141,7 +1201,7 @@
         $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
         if (total <= 0) {
           stale++;
-          if (stale >= MAX_STALE) { claimAutoSetMsg(`连续 ${MAX_STALE} 轮无可领取数据（可能已被他人领走或库存未刷新），已自动停止`, "err"); break; }
+          if (stale >= MAX_STALE) { CLAIM_BG.endReason = "stale"; claimAutoSetMsg(`连续 ${MAX_STALE} 轮无可领取数据（可能已被他人领走或库存未刷新），已自动停止`, "err"); break; }
           claimAutoSetMsg(`${info.name}当前没有可领取的数据，0.5 秒后自动重试…（连续无效 ${stale}/${MAX_STALE}，已累计 ${accumulated}/${target}）`);
           await sleep(500);
           continue;
@@ -1151,7 +1211,7 @@
         const r = await fetchClaimItems(token, type, scope, effective, total);
         if (!r.items.length) {
           stale++;
-          if (stale >= MAX_STALE) { claimAutoSetMsg(`连续 ${MAX_STALE} 轮无可领取数据（可能已被他人领走或库存未刷新），已自动停止`, "err"); break; }
+          if (stale >= MAX_STALE) { CLAIM_BG.endReason = "stale"; claimAutoSetMsg(`连续 ${MAX_STALE} 轮无可领取数据（可能已被他人领走或库存未刷新），已自动停止`, "err"); break; }
           claimAutoSetMsg(`本轮未凑到${info.name}可领取的数据，0.5 秒后自动重试…（连续无效 ${stale}/${MAX_STALE}，已累计 ${accumulated}/${target}）`);
           await sleep(500);
           continue;
@@ -1167,7 +1227,7 @@
         }
         if (delta <= 0) {
           stale++;
-          if (stale >= MAX_STALE) { claimAutoSetMsg(`连续 ${MAX_STALE} 轮提交后库存未扣除（数据可能已被他人领走），已自动停止`, "err"); break; }
+          if (stale >= MAX_STALE) { CLAIM_BG.endReason = "stale"; claimAutoSetMsg(`连续 ${MAX_STALE} 轮提交后库存未扣除（数据可能已被他人领走），已自动停止`, "err"); break; }
           claimAutoSetMsg(`本轮提交后库存未扣除，0.5 秒后自动重试…（连续无效 ${stale}/${MAX_STALE}，已累计 ${accumulated}/${target}）`);
           await sleep(500);
           continue;
@@ -1175,6 +1235,7 @@
         stale = 0;
         accumulated += delta;
         round++;
+        bgSync({ accumulated, round });
         CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(names);
 
         if (names.length) {
@@ -1186,10 +1247,11 @@
         claimAutoSetMsg(`第 ${round} 轮领取 ${delta} 条，累计 ${accumulated}/${target}${after != null ? `，剩余 ${after}` : ""}`, "ok");
 
         if (accumulated >= target) {
+          CLAIM_BG.endReason = "reached";
           claimAutoSetMsg(`已达到目标 ${target} 条，自动停止 ✓`, "ok");
           break;
         }
-        if (CLAIM_AUTO_STOP) break;
+        if (CLAIM_AUTO_STOP) { CLAIM_BG.endReason = "stopped"; break; }
         // 后端可能只扣除了提交数量的一部分：还有剩余就立即补领，不空等
         if (after != null && after > 0) {
           await sleep(400);
@@ -1197,16 +1259,20 @@
         }
         await sleep(1500);
       }
-      if (CLAIM_AUTO_STOP) claimAutoSetMsg(`已手动停止，本次累计领取 ${accumulated} 条`, "");
+      if (CLAIM_AUTO_STOP) claimAutoSetMsg(`已停止，本次累计领取 ${accumulated} 条`, "");
     } catch (e) {
+      CLAIM_BG.endReason = "error";
       claimAutoSetMsg("自动领取失败：" + (e && e.message ? e.message : e), "err");
     } finally {
+      const bgStatus = CLAIM_BG.endReason
+        || (CLAIM_AUTO_STOP ? "stopped" : (accumulated >= target ? "reached" : "stopped"));
       CLAIM_AUTO_RUNNING = false;
       CLAIM_AUTO_STOP = false;
       syncClaimAuthUI();
       $("claimBtn").disabled = false;
       $("claimRefresh").disabled = false;
       setClaimControlsDisabled(false);
+      if (CLAIM_BG.isBgTab) bgReportDone(bgStatus, accumulated, target, CLAIM_BG.snap.msg);
     }
   }
 
@@ -1243,8 +1309,39 @@
     resetClaimConfirm();
     claimSetMsg("已取消", "");
   });
-  $("claimAutoStart").addEventListener("click", runAutoClaim);
-  $("claimAutoStop").addEventListener("click", () => {
+  $("claimAutoStart").addEventListener("click", async () => {
+    // 后台执行标签内，或未勾选后台挂机：走本页循环
+    if (CLAIM_BG.isBgTab || !bgPrefOn()) { runAutoClaim(); return; }
+    // 勾选后台挂机：校验后让扩展另开后台标签承接
+    const form = readAutoClaimForm();
+    if (form.error) { claimAutoSetMsg(form.error, "err"); return; }
+    claimAutoSetMsg("正在启动后台挂机标签…");
+    try {
+      const r = await bgRequest("sacp-claim-bg-start", form.cfg, 8000);
+      if (!r || !r.ok) throw new Error((r && r.error) || "扩展返回失败");
+      try { sessionStorage.setItem("sacp_bg_watching", "1"); } catch (e) {}
+      CLAIM_BG.mirror = true;
+      CLAIM_AUTO_RUNNING = true;
+      syncClaimAuthUI();
+      $("claimBtn").disabled = true;
+      $("claimRefresh").disabled = true;
+      setClaimControlsDisabled(true);
+      claimAutoSetMsg("后台挂机已启动：可关闭本弹窗，领取会在独立标签继续，达到目标或异常停止时会系统通知。", "ok");
+      bgStopPolling();
+      CLAIM_BG.pollTimer = setInterval(bgRefreshMirror, 2000);
+    } catch (e) {
+      CLAIM_AUTO_RUNNING = false;
+      syncClaimAuthUI();
+      claimAutoSetMsg("后台挂机需 2.4.0 及以上版扩展，并在 edge://extensions 重新加载扩展后再试；本次未启动。也可取消「后台挂机」直接在弹窗内运行。（" + (e && e.message ? e.message : e) + "）", "err");
+    }
+  });
+  $("claimAutoStop").addEventListener("click", async () => {
+    // 弹窗正在镜像后台任务：通知扩展让后台标签停止
+    if (!CLAIM_BG.isBgTab && (CLAIM_BG.mirror || CLAIM_BG.snap.status === "running")) {
+      try { await bgRequest("sacp-claim-bg-stop", {}, 4000); } catch (e) {}
+      claimAutoSetMsg("已通知后台标签停止，等待当前请求结束…", "");
+      return;
+    }
     CLAIM_AUTO_STOP = true;
     claimAutoSetMsg("正在停止自动领取…", "");
   });
@@ -1266,6 +1363,108 @@
       try { localStorage.setItem(CLAIM_AUTO_KEY, claimAutoCb.checked ? "1" : "0"); } catch (e) {}
       syncClaimAuto();
     });
+  }
+
+  // ---------- 后台挂机：弹窗状态镜像 + 后台标签自启动 ----------
+  function bgStopPolling() {
+    if (CLAIM_BG.pollTimer) { clearInterval(CLAIM_BG.pollTimer); CLAIM_BG.pollTimer = null; }
+  }
+  function bgSetLocalRunning(running) {
+    CLAIM_BG.mirror = running;
+    CLAIM_AUTO_RUNNING = running;
+    syncClaimAuthUI();
+    const b = $("claimBtn"), r = $("claimRefresh");
+    if (b) b.disabled = running;
+    if (r) r.disabled = running;
+    setClaimControlsDisabled(running);
+  }
+  // 弹窗轮询扩展里的后台任务状态：运行中则镜像进度，转终态后恢复控件并提示
+  async function bgRefreshMirror() {
+    if (CLAIM_BG.isBgTab) return;
+    let res = null;
+    try { res = await bgRequest("sacp-claim-bg-state", {}, 4000); } catch (e) { return; }
+    const st = res && res.state ? res.state : null;
+    if (!st || !st.status || st.status === "idle") return;
+    const active = st.status === "running" || st.status === "starting";
+    if (active) {
+      try { sessionStorage.setItem("sacp_bg_watching", "1"); } catch (e) {}
+      bgSetLocalRunning(true);
+      const acc = Number(st.accumulated) || 0, tg = Number(st.target) || 0;
+      const prefix = st.status === "starting" ? "[后台挂机启动中] " : "[后台挂机] ";
+      claimAutoSetMsg(prefix + (st.msg || "运行中…") + `（累计 ${acc}/${tg || "?"}）`, st.cls || "");
+      return;
+    }
+    let wasWatching = false;
+    try { wasWatching = sessionStorage.getItem("sacp_bg_watching") === "1"; } catch (e) {}
+    if (CLAIM_BG.mirror || wasWatching) {
+      bgStopPolling();
+      bgSetLocalRunning(false);
+      try { sessionStorage.removeItem("sacp_bg_watching"); } catch (e) {}
+      const map = {
+        reached: ["ok", "后台挂机已完成目标"],
+        stale: ["err", "后台挂机已自动停止（连续无有效领取）"],
+        stopped: ["", "后台挂机已停止"],
+        error: ["err", "后台挂机异常停止"],
+        interrupted: ["err", "后台挂机被中断（标签被关闭或扩展重载）"]
+      };
+      const hit = map[st.status] || ["", "后台挂机已结束"];
+      claimAutoSetMsg(`${hit[1]}：${st.msg || ""}（累计 ${Number(st.accumulated) || 0} 条）`, hit[0]);
+    } else {
+      bgStopPolling();
+    }
+  }
+  // 后台执行标签（?claimbg=1）：显示提示、向扩展领取配置并自动开跑
+  async function bgBootTab() {
+    const banner = $("claimBgBanner");
+    if (banner) {
+      banner.hidden = false;
+      banner.textContent = "本页是后台挂机执行标签：领取在此继续，关闭本标签即停止；可直接查看进度、点停止或复制本次名称。";
+    }
+    const bgCb0 = $("claimBgMode");
+    if (bgCb0) { bgCb0.checked = true; bgCb0.disabled = true; }
+    try { switchPanel("panelClaim"); } catch (e) {}
+    let hello = null;
+    try { hello = await bgRequest("sacp-claim-bg-hello", {}, 5000); } catch (e) {}
+    const cfg = hello && hello.config;
+    if (!cfg || !cfg.count || !cfg.target) {
+      claimAutoSetMsg("未找到有效的挂机任务配置（扩展可能已重载或任务已结束）；可在本页直接设置后开始。", "err");
+      return;
+    }
+    try {
+      if (cfg.type) {
+        const tb = document.querySelector(`#claimTypeBox .claim-type[data-type="${cfg.type}"]`);
+        if (tb) tb.click();
+      }
+      if (cfg.scope) {
+        const rb = document.querySelector(`#claimScopeBox input[name="claimScope"][value="${cfg.scope}"]`);
+        if (rb) { rb.checked = true; rb.dispatchEvent(new Event("change")); }
+      }
+      if (cfg.count) { $("claimCount").value = String(cfg.count); syncClaimPresets(); }
+      if (cfg.target) $("claimTarget").value = String(cfg.target);
+    } catch (e) {}
+    // 若标签打开后立刻被请求停止，runAutoClaim 启动后的首次心跳会拿到停止标志
+    setTimeout(() => { runAutoClaim(); }, 600);
+  }
+  async function bgInit() {
+    const bgCb = $("claimBgMode");
+    if (bgCb && !CLAIM_BG.isBgTab) {
+      bgCb.checked = bgPrefOn();
+      bgCb.addEventListener("change", () => bgSetPref(bgCb.checked));
+    }
+    if (CLAIM_BG.isBgTab) {
+      await bgBootTab();
+      return;
+    }
+    // 弹窗重开时，若扩展里仍有后台任务，自动接上进度显示
+    try {
+      const res = await bgRequest("sacp-claim-bg-state", {}, 2500);
+      const st = res && res.state;
+      if (st && (st.status === "running" || st.status === "starting")) {
+        bgSetLocalRunning(true);
+        CLAIM_BG.pollTimer = setInterval(bgRefreshMirror, 2000);
+        bgRefreshMirror();
+      }
+    } catch (e) {}
   }
   syncClaimAuthUI();
   syncClaimAuto();
@@ -1464,5 +1663,6 @@
     $("pullDate").value = td;
     $("ledgerDate").value = td;
     if (await autoGetToken(false)) refreshClaimCounts(true);
+    await bgInit();
   })();
 })();
