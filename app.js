@@ -1822,16 +1822,8 @@
       await bgBootTab();
       return;
     }
-    // 弹窗重开时，若扩展里仍有后台任务，自动接上进度显示
-    try {
-      const res = await bgRequest("sacp-claim-bg-state", {}, 2500);
-      const st = res && res.state;
-      if (st && (st.status === "running" || st.status === "starting")) {
-        bgSetLocalRunning(true);
-        CLAIM_BG.pollTimer = setInterval(bgRefreshMirror, 2000);
-        bgRefreshMirror();
-      }
-    } catch (e) {}
+    // 弹窗打开时不再主动向扩展后台查询挂机状态（避免打开时桥接等待拖慢）；
+    // 后台任务仍在后台标签运行，重开弹窗不自动接上进度镜像。
   }
   syncClaimAuthUI();
   syncClaimAuto();
