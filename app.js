@@ -804,6 +804,7 @@
   let CLAIM_AUTO_TIMER = null;
   let CLAIM_AUTO_RUNNING = false;
   let CLAIM_AUTO_STOP = false;
+  let CLAIM_COUNTS_LOADED = false; // 首次切到「数据领取」面板才查库存，加快弹窗打开
   const CLAIM_AUTO_KEY = "sacp_claim_auto";
 
   // ---------- 后台挂机：勾选后由扩展另开一个后台标签跑领取循环，关闭弹窗不中断 ----------
@@ -999,11 +1000,13 @@
         queryClaimTotal(token, "parking", scope)
       ]);
       CLAIM_COUNTS = { driving: d, parking: p };
+      CLAIM_COUNTS_LOADED = true;
       renderClaimCounts();
       $("claimPoolInfo").textContent = "库存更新 " + new Date().toLocaleTimeString();
       if (!silent) claimSetMsg(`库存已更新：行车集 ${d} 条，泊车集 ${p} 条`, "ok");
       return true;
     } catch (e) {
+      CLAIM_COUNTS_LOADED = false;
       if (!silent) claimSetMsg("查询库存失败：" + (e && e.message ? e.message : e), "err");
       return false;
     } finally {
@@ -1661,6 +1664,7 @@
   $("claimScopeBox").addEventListener("change", () => {
     resetClaimConfirm();
     CLAIM_COUNTS = { driving: null, parking: null };
+    CLAIM_COUNTS_LOADED = false;
     renderClaimCounts();
     $("claimPoolInfo").textContent = "";
     claimSetMsg("");
@@ -1950,6 +1954,7 @@
       if (el) el.hidden = id !== panelId;
     });
     try { localStorage.setItem("sacp_active_panel", panelId); } catch (e) {}
+    if (panelId === "panelClaim" && !CLAIM_COUNTS_LOADED) refreshClaimCounts(true);
   }
   document.querySelectorAll(".tab").forEach(btn => {
     btn.addEventListener("click", () => switchPanel(btn.dataset.panel));
@@ -2029,6 +2034,6 @@
     let savedTok = "";
     try { const r = await extSend("sacp-saved-token"); savedTok = (r && r.token) || ""; } catch (e) {}
     $("token").value = savedTok || DEFAULT_TOKEN;
-    if (await autoGetToken(false)) refreshClaimCounts(true);
+    // 启动只回填已保存 TOKEN，不主动扫标签 / 隐藏标签；库存等切到「数据领取」面板再查，加快弹窗打开
   })();
 })();
