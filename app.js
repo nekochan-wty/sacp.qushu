@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.13.0圣诞特别版";
+  const VERSION = "2.13.1圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1900,7 +1900,7 @@
       el.textContent = msg;
       el.style.color = src === "cloud" ? "#137333" : (src === "off" ? "#777" : "#b06000");
     }
-    // 公告不再自动弹窗提示；右上角「更新日志」仍可手动查看
+    // 公告弹窗在启动段按已读标记自动弹一次；右上角「更新日志」按钮可随时手动查看全文
   }
 
   const ACK_KEY = "sacp_notice_ack";
@@ -2013,6 +2013,8 @@
   (async () => {
     const cfgSrc = await loadConfig();
     applyConfigUI(cfgSrc);
+    // 新公告自动弹一次：与本地已读标记一致则不重复弹；后台挂机标签不弹窗遮挡
+    if (!CLAIM_BG.isBgTab) showNotice(false);
     const td = fmtDay(new Date());
     $("pullDate").value = td;
     $("ledgerDate").value = td;
