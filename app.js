@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.12.0圣诞特别版";
+  const VERSION = "2.12.1圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -850,7 +850,7 @@
     ["claimAutoStop", "claimGuardStop"].forEach(id => { const b = $(id); if (b) b.disabled = !running; });
   }
   function setClaimControlsDisabled(disabled) {
-    ["claimCount", "claimTarget", "guardHigh", "guardBatch", "guardInterval"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
+    ["claimCount", "claimTarget", "guardHigh", "guardBatch", "guardInterval", "guardCap"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
     document.querySelectorAll("#claimTypeBox .claim-type, #claimScopeBox input[name='claimScope'], #claimPresets .claim-preset")
       .forEach(el => { el.disabled = disabled; });
   }
@@ -1306,11 +1306,14 @@
     const high = parseInt($("guardHigh").value, 10);
     const batch = parseInt($("guardBatch").value, 10);
     const intervalSec = parseInt($("guardInterval").value, 10);
+    const cap = parseInt($("guardCap").value, 10);
     if (!(high > 0)) return { error: "目标水位必须是正整数" };
     if (!(batch > 0)) return { error: "每批数量必须是正整数" };
     if (!(intervalSec >= 10)) return { error: "检查间隔至少 10 秒" };
+    if (!(cap > 0)) return { error: "硬上限必须是正整数" };
     if (high <= batch) return { error: "目标水位需大于每批数量（触发线 = 目标水位 − 每批数量）" };
-    return { token, cfg: { mode: "guard", high, batch, intervalSec, scope: claimScopeVal(), types: ["driving", "parking"] } };
+    if (cap < high) return { error: "硬上限不能低于目标水位（否则永远补不到目标）" };
+    return { token, cfg: { mode: "guard", high, batch, intervalSec, cap, scope: claimScopeVal(), types: ["driving", "parking"] } };
   }
   // 本人某分类「质检中（qualityStatus=1）」数量；taskTypeCode 必须传单值字符串（数组会 500）
   async function queryMyDoingTotal(token, typeKey) {
@@ -1373,6 +1376,10 @@
     $("claimRefresh").disabled = true;
     setClaimControlsDisabled(true);
 
+    const cap = Number(cfg.cap) > 0 ? Number(cfg.cap) : cfg.high + 50;
+    // pending：已提交领取但台账余量尚未反映出来的“在途”数量，防止到账延迟时重复领导致超上限
+    const pending = { driving: 0, parking: 0 };
+    const lastMine = { driving: null, parking: null };
     let totalFilled = 0, cycle = 0;
     try {
       while (!CLAIM_AUTO_STOP) {
@@ -1387,13 +1394,36 @@
             mine = await queryMyDoingTotal(token, type);
           } catch (e) { fatal = e; CLAIM_BG.endReason = "error"; break; }
 
-          if (mine > low) { parts.push(`${info.name}${mine}条`); continue; }
+          // 用台账增量核销上一批在途；已回到触发线上方则直接视为全部到账（保守方向：宁少领不超领）
+          if (pending[type] > 0) {
+            if (lastMine[type] != null) {
+              const grown = mine - lastMine[type];
+              if (grown > 0) pending[type] = Math.max(0, pending[type] - grown);
+            }
+            if (mine > low) pending[type] = 0;
+          }
+          lastMine[type] = mine;
+          const est = mine + pending[type]; // 保守预估：当前台账 + 尚未到账的已领数量
 
-          guardSetMsg(`${info.name}余量 ${mine} ≤ 阈值 ${low}，开始补领 ${cfg.batch} 条…`, "");
+          if (est > low) {
+            parts.push(pending[type] > 0 ? `${info.name}${mine}条(在途${pending[type]})` : `${info.name}${mine}条`);
+            continue;
+          }
+
+          // 硬上限裁剪：按最保守估计，本批提交后也不超过 cap
+          let want = Math.min(cfg.batch, cap - est);
+          if (want < 1) {
+            parts.push(`${info.name}约${est}条/达上限${cap}`);
+            guardSetMsg(`${info.name}预估余量已达硬上限 ${cap}，本轮不再补领（累计补领 ${totalFilled}）`, "");
+            continue;
+          }
+
+          guardSetMsg(`${info.name}余量 ${mine}${pending[type] > 0 ? `（另有在途${pending[type]}）` : ""} ≤ 阈值 ${low}，开始补领 ${want} 条（硬上限 ${cap}）…`, "");
           try {
-            const up = await guardTopUp(token, type, cfg.scope, cfg.batch);
+            const up = await guardTopUp(token, type, cfg.scope, want);
             if (up.submitted > 0) {
               totalFilled += up.submitted;
+              pending[type] += up.submitted;
               if (up.names && up.names.length) {
                 CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(up.names);
                 $("claimCopyRow").hidden = false;
@@ -1403,8 +1433,13 @@
               await sleep(1500); // 等领取记录落库后复查本人水位
               let after = null;
               try { after = await queryMyDoingTotal(token, type); } catch (e) {}
-              parts.push(`${info.name}${mine}→${after == null ? "?" : after}（提交${up.submitted}）`);
-              guardSetMsg(`第${cycle}轮 ${info.name}提交 ${up.submitted} 条，当前待做约 ${after == null ? mine + up.submitted : after} 条；累计补领 ${totalFilled}`, "ok");
+              if (after != null) {
+                const grown = Math.max(0, after - mine);
+                pending[type] = Math.max(0, pending[type] - grown);
+                lastMine[type] = after;
+              }
+              parts.push(`${info.name}${mine}→${after == null ? "?" : after}（提交${up.submitted}${pending[type] > 0 ? `，在途${pending[type]}` : ""}）`);
+              guardSetMsg(`第${cycle}轮 ${info.name}提交 ${up.submitted} 条，当前待做约 ${after == null ? est + up.submitted : after} 条；累计补领 ${totalFilled}`, "ok");
             } else {
               parts.push(`${info.name}${mine}条/暂无可领`);
               guardSetMsg(`${info.name}余量 ${mine} 偏低，但公共池暂无可领数据，下个周期再试（累计补领 ${totalFilled}）`, "");
@@ -1651,6 +1686,7 @@
         if (cfg.high) $("guardHigh").value = String(cfg.high);
         if (cfg.batch) $("guardBatch").value = String(cfg.batch);
         if (cfg.intervalSec) $("guardInterval").value = String(cfg.intervalSec);
+        if (cfg.cap) $("guardCap").value = String(cfg.cap);
       } else {
         if (cfg.type) {
           const tb = document.querySelector(`#claimTypeBox .claim-type[data-type="${cfg.type}"]`);
@@ -1679,15 +1715,17 @@
         if (saved.high) $("guardHigh").value = String(saved.high);
         if (saved.batch) $("guardBatch").value = String(saved.batch);
         if (saved.intervalSec) $("guardInterval").value = String(saved.intervalSec);
+        if (saved.cap) $("guardCap").value = String(saved.cap);
       }
-      ["guardHigh", "guardBatch", "guardInterval"].forEach(id => {
+      ["guardHigh", "guardBatch", "guardInterval", "guardCap"].forEach(id => {
         const el = $(id);
         if (el) el.addEventListener("change", () => {
           try {
             localStorage.setItem(GUARD_CFG_KEY, JSON.stringify({
               high: parseInt($("guardHigh").value, 10) || 300,
               batch: parseInt($("guardBatch").value, 10) || 200,
-              intervalSec: parseInt($("guardInterval").value, 10) || 60
+              intervalSec: parseInt($("guardInterval").value, 10) || 60,
+              cap: parseInt($("guardCap").value, 10) || 350
             }));
           } catch (e) {}
         });
