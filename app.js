@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.12.1圣诞特别版";
+  const VERSION = "2.12.2圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1313,7 +1313,7 @@
     if (!(cap > 0)) return { error: "硬上限必须是正整数" };
     if (high <= batch) return { error: "目标水位需大于每批数量（触发线 = 目标水位 − 每批数量）" };
     if (cap < high) return { error: "硬上限不能低于目标水位（否则永远补不到目标）" };
-    return { token, cfg: { mode: "guard", high, batch, intervalSec, cap, scope: claimScopeVal(), types: ["driving", "parking"] } };
+    return { token, cfg: { mode: "guard", high, batch, intervalSec, cap, type: CLAIM_TYPE, scope: claimScopeVal() } };
   }
   // 本人某分类「质检中（qualityStatus=1）」数量；taskTypeCode 必须传单值字符串（数组会 500）
   async function queryMyDoingTotal(token, typeKey) {
@@ -1377,83 +1377,87 @@
     setClaimControlsDisabled(true);
 
     const cap = Number(cfg.cap) > 0 ? Number(cfg.cap) : cfg.high + 50;
-    // pending：已提交领取但台账余量尚未反映出来的“在途”数量，防止到账延迟时重复领导致超上限
-    const pending = { driving: 0, parking: 0 };
-    const lastMine = { driving: null, parking: null };
+    const fillType = CLAIM_TYPES[cfg.type] ? cfg.type : "driving";
+    const fillInfo = CLAIM_TYPES[fillType];
+    // inflight：已提交但合计台账尚未反映的“在途”数量，防止到账延迟时重复领导致超上限
+    let inflight = 0;
+    let lastTotal = null;
     let totalFilled = 0, cycle = 0;
     try {
       while (!CLAIM_AUTO_STOP) {
         cycle++;
         const parts = [];
-        let fatal = null;
-        for (const type of cfg.types) {
-          if (CLAIM_AUTO_STOP) break;
-          const info = CLAIM_TYPES[type];
-          let mine;
-          try {
-            mine = await queryMyDoingTotal(token, type);
-          } catch (e) { fatal = e; CLAIM_BG.endReason = "error"; break; }
 
-          // 用台账增量核销上一批在途；已回到触发线上方则直接视为全部到账（保守方向：宁少领不超领）
-          if (pending[type] > 0) {
-            if (lastMine[type] != null) {
-              const grown = mine - lastMine[type];
-              if (grown > 0) pending[type] = Math.max(0, pending[type] - grown);
-            }
-            if (mine > low) pending[type] = 0;
+        // 合计口径：行车 + 泊车本人质检中总数
+        let dMine, pMine;
+        try {
+          [dMine, pMine] = await Promise.all([
+            queryMyDoingTotal(token, "driving"),
+            queryMyDoingTotal(token, "parking")
+          ]);
+        } catch (e) { CLAIM_BG.endReason = "error"; throw e; }
+        const totalMine = dMine + pMine;
+
+        // 用合计增量核销在途；已回到触发线上方则直接视为全部到账（保守方向：宁少领不超领）
+        if (inflight > 0) {
+          if (lastTotal != null) {
+            const grown0 = totalMine - lastTotal;
+            if (grown0 > 0) inflight = Math.max(0, inflight - grown0);
           }
-          lastMine[type] = mine;
-          const est = mine + pending[type]; // 保守预估：当前台账 + 尚未到账的已领数量
+          if (totalMine > low) inflight = 0;
+        }
+        lastTotal = totalMine;
+        const est = totalMine + inflight; // 保守预估：当前合计 + 尚未到账的已领数量
+        parts.push(`行车${dMine}/泊车${pMine}，合计${totalMine}${inflight > 0 ? `（在途${inflight}）` : ""}`);
 
-          if (est > low) {
-            parts.push(pending[type] > 0 ? `${info.name}${mine}条(在途${pending[type]})` : `${info.name}${mine}条`);
-            continue;
-          }
-
-          // 硬上限裁剪：按最保守估计，本批提交后也不超过 cap
-          let want = Math.min(cfg.batch, cap - est);
+        if (est <= low) {
+          // 硬上限裁剪：按最保守估计，本批提交后合计也不超过 cap
+          const want = Math.min(cfg.batch, cap - est);
           if (want < 1) {
-            parts.push(`${info.name}约${est}条/达上限${cap}`);
-            guardSetMsg(`${info.name}预估余量已达硬上限 ${cap}，本轮不再补领（累计补领 ${totalFilled}）`, "");
-            continue;
-          }
-
-          guardSetMsg(`${info.name}余量 ${mine}${pending[type] > 0 ? `（另有在途${pending[type]}）` : ""} ≤ 阈值 ${low}，开始补领 ${want} 条（硬上限 ${cap}）…`, "");
-          try {
-            const up = await guardTopUp(token, type, cfg.scope, want);
-            if (up.submitted > 0) {
-              totalFilled += up.submitted;
-              pending[type] += up.submitted;
-              if (up.names && up.names.length) {
-                CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(up.names);
-                $("claimCopyRow").hidden = false;
-                $("claimCopyNames").textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
-                $("claimCopyMsg").textContent = "";
+            parts.push(`预估约${est}条/达上限${cap}`);
+            guardSetMsg(`合计预估约 ${est} 条，已达硬上限 ${cap}，本轮不再补领（累计补领 ${totalFilled}）`, "");
+          } else {
+            guardSetMsg(`合计余量 ${totalMine}${inflight > 0 ? `（另有在途${inflight}）` : ""} ≤ 触发线 ${low}，按上方选中的${fillInfo.name}补领 ${want} 条（硬上限 ${cap}）…`, "");
+            try {
+              const up = await guardTopUp(token, fillType, cfg.scope, want);
+              if (up.submitted > 0) {
+                totalFilled += up.submitted;
+                inflight += up.submitted;
+                if (up.names && up.names.length) {
+                  CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(up.names);
+                  $("claimCopyRow").hidden = false;
+                  $("claimCopyNames").textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
+                  $("claimCopyMsg").textContent = "";
+                }
+                await sleep(1500); // 等领取记录落库后复查合计水位
+                let afterTotal = null;
+                try {
+                  const [ad, ap] = await Promise.all([
+                    queryMyDoingTotal(token, "driving"),
+                    queryMyDoingTotal(token, "parking")
+                  ]);
+                  afterTotal = ad + ap;
+                } catch (e) {}
+                if (afterTotal != null) {
+                  const grown = Math.max(0, afterTotal - totalMine);
+                  inflight = Math.max(0, inflight - grown);
+                  lastTotal = afterTotal;
+                }
+                parts.push(`提交${up.submitted}${afterTotal == null ? "" : `，合计约${afterTotal}`}${inflight > 0 ? `，在途${inflight}` : ""}`);
+                guardSetMsg(`第${cycle}轮 ${fillInfo.name}提交 ${up.submitted} 条，当前合计待做约 ${afterTotal == null ? est + up.submitted : afterTotal} 条；累计补领 ${totalFilled}`, "ok");
+              } else {
+                parts.push(`${fillInfo.name}暂无可领`);
+                guardSetMsg(`合计余量偏低，但当前选中的${fillInfo.name}公共池暂无可领数据，下个周期再试；如需换车型，请停止后在上方改选再开启（累计补领 ${totalFilled}）`, "");
               }
-              await sleep(1500); // 等领取记录落库后复查本人水位
-              let after = null;
-              try { after = await queryMyDoingTotal(token, type); } catch (e) {}
-              if (after != null) {
-                const grown = Math.max(0, after - mine);
-                pending[type] = Math.max(0, pending[type] - grown);
-                lastMine[type] = after;
-              }
-              parts.push(`${info.name}${mine}→${after == null ? "?" : after}（提交${up.submitted}${pending[type] > 0 ? `，在途${pending[type]}` : ""}）`);
-              guardSetMsg(`第${cycle}轮 ${info.name}提交 ${up.submitted} 条，当前待做约 ${after == null ? est + up.submitted : after} 条；累计补领 ${totalFilled}`, "ok");
-            } else {
-              parts.push(`${info.name}${mine}条/暂无可领`);
-              guardSetMsg(`${info.name}余量 ${mine} 偏低，但公共池暂无可领数据，下个周期再试（累计补领 ${totalFilled}）`, "");
-            }
-          } catch (e) {
-            fatal = e; CLAIM_BG.endReason = "error"; break;
+            } catch (e) { CLAIM_BG.endReason = "error"; throw e; }
           }
         }
-        if (fatal) throw fatal;
+
         if (CLAIM_AUTO_STOP) { CLAIM_BG.endReason = "stopped"; break; }
         bgSync({ round: cycle, accumulated: totalFilled });
         await guardSleep(cfg.intervalSec * 1000);
         if (!CLAIM_AUTO_STOP) {
-          guardSetMsg(`第 ${cycle} 轮巡检：${parts.join("，")}；阈值 ${low}，${cfg.intervalSec}s 后再查（累计补领 ${totalFilled}）`, "");
+          guardSetMsg(`第 ${cycle} 轮巡检：${parts.join("，")}；触发线 ${low}，${cfg.intervalSec}s 后再查（累计补领 ${totalFilled}）`, "");
         }
       }
       if (CLAIM_AUTO_STOP) guardSetMsg(`守护已停止，本次累计补领 ${totalFilled} 条`, "");
@@ -1682,16 +1686,16 @@
         const rb = document.querySelector(`#claimScopeBox input[name="claimScope"][value="${cfg.scope}"]`);
         if (rb) { rb.checked = true; rb.dispatchEvent(new Event("change")); }
       }
+      if (cfg.type) {
+        const tb = document.querySelector(`#claimTypeBox .claim-type[data-type="${cfg.type}"]`);
+        if (tb) tb.click();
+      }
       if (isGuard) {
         if (cfg.high) $("guardHigh").value = String(cfg.high);
         if (cfg.batch) $("guardBatch").value = String(cfg.batch);
         if (cfg.intervalSec) $("guardInterval").value = String(cfg.intervalSec);
         if (cfg.cap) $("guardCap").value = String(cfg.cap);
       } else {
-        if (cfg.type) {
-          const tb = document.querySelector(`#claimTypeBox .claim-type[data-type="${cfg.type}"]`);
-          if (tb) tb.click();
-        }
         if (cfg.count) { $("claimCount").value = String(cfg.count); syncClaimPresets(); }
         if (cfg.target) $("claimTarget").value = String(cfg.target);
       }
