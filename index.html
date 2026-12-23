@@ -45,6 +45,35 @@
   button:disabled { opacity: .5; cursor: not-allowed; }
   .spinner { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border: 2px solid rgba(31,35,41,.25); border-top-color: #1f2329; border-radius: 50%; vertical-align: -1px; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  /* ===== 后台运行小窗（?claimbg=1）精简布局：只留运行状态/累计/停止/守护/复制名称 ===== */
+  #claimRunStat { display: none; margin: 6px 0 2px; padding: 8px 10px; border-radius: 8px; font-size: 13px; font-weight: 700; line-height: 1.5; }
+  #claimRunStat.run { background: #dcfce7; color: #166534; }
+  #claimRunStat.start { background: #fef9c3; color: #854d0e; }
+  #claimRunStat.end { background: #e5e7eb; color: #374151; }
+  body.claim-run { max-width: 100%; padding: 10px 12px 16px; }
+  body.claim-run .hdr,
+  body.claim-run #cloudNote,
+  body.claim-run .tabs,
+  body.claim-run label[for="token"],
+  body.claim-run #token,
+  body.claim-run #token + .row,
+  body.claim-run #claimWarn,
+  body.claim-run #claimTypeBox,
+  body.claim-run #claimTypeBox + .row,
+  body.claim-run #claimScopeBox,
+  body.claim-run label[for="claimCount"],
+  body.claim-run .row:has(#claimCount),
+  body.claim-run #claimBtn,
+  body.claim-run #claimAutoStart,
+  body.claim-run #claimMsg,
+  body.claim-run #claimAutoBox > .hint,
+  body.claim-run #claimGuardBox > .hint { display: none !important; }
+  body.claim-run label:has(+ #claimTypeBox),
+  body.claim-run label:has(+ #claimScopeBox),
+  body.claim-run label:has(#claimBgMode) { display: none !important; }
+  body.claim-run #claimAutoMsg,
+  body.claim-run #claimGuardMsg { display: block; flex: 1 1 100%; width: 100%; min-width: 0; margin-top: 4px; font-size: 12.5px; font-weight: 600; white-space: normal; line-height: 1.5; }
+  body.claim-run #claimGuardBox { margin-top: 6px; padding: 8px 10px; }
   button.primary { background: linear-gradient(135deg, #c62828, #a51f18); color: #fff; box-shadow: 0 3px 10px rgba(198,40,40,.25); }
   .row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
   .hint { color: #8a8f99; font-size: 12px; }
@@ -111,7 +140,7 @@
         <circle cx="15" cy="15.5" r="1.2" fill="#fff7ed"/>
         <circle cx="12" cy="17.5" r="1.1" fill="#fde047"/>
       </svg>
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.2圣诞特别版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.3圣诞特别版</span></h1>
     </div>
     <div class="hdr-right">
       <span id="weatherTip"><svg class="gift-svg" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="14" height="9" rx="1.5" fill="#c62828"/><rect x="1" y="5" width="16" height="3" rx="1" fill="#b91c1c"/><rect x="8" y="5" width="2" height="11" fill="#fde047"/><path d="M9 5C7.5 2.8 5.2 2.6 5.2 4.4 5.2 5.6 7.2 5.8 9 5zM9 5c1.5-2.2 3.8-2.4 3.8-.6C12.8 5.6 10.8 5.8 9 5z" fill="#fde047"/></svg> 天气寒冷，各位请注意保暖！</span>
@@ -233,6 +262,7 @@
     <span id="claimMsg" class="hint"></span>
   </div>
   <div id="claimAutoBox">
+  <div id="claimRunStat" class="start">正在启动运行…</div>
   <div class="row" style="margin-top:2px;flex-wrap:wrap;gap:8px 10px">
     <label for="claimBgMode" style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer;font-size:13px;color:#b91c1c;font-weight:600">
       <input id="claimBgMode" type="checkbox" style="margin:0;width:auto"> 后台挂机（关弹窗继续）
@@ -291,7 +321,7 @@
   <script>
   // 脚本缓存版本号跟随页面版本：3.0.1 → v=301，3.0.2 → v=302；首次下载后第二次本地命中，改脚本发版时同步 bump
   (function () {
-    var v = "302";
+    var v = "303";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
