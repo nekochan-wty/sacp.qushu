@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.4圣诞特别版";
+  const VERSION = "3.0.5圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1278,15 +1278,22 @@
           claimAutoSetMsg(`账号合计约 ${est} 条（行车${dMine}/泊车${pMine}${inflight > 0 ? `，在途${inflight}` : ""}），已到目标 ${high}，自动补领停止 ✓`, "ok");
           break;
         }
-        // cap=0 表示不设硬上限：可领空间视为无限，仅受每批数量与当前库存约束
+        // cap=0 表示不设硬上限；gap 为距目标水位的保守缺口（已扣在途）。
+        // 最后一批按 gap 收窄，避免临近目标仍按整批提交而明显超领，尽量贴住目标总量。
         const room = cap > 0 ? Math.floor(cap - est) : Infinity;
         if (cap > 0 && room < 1) {
           CLAIM_BG.endReason = "reached";
           claimAutoSetMsg(`账号预估合计约 ${est} 条，已到硬上限 ${cap}，自动补领停止`, "ok");
           break;
         }
-        const want = Math.min(batch, room);
-        claimAutoSetMsg(`合计 ${mine}${inflight > 0 ? `（在途${inflight}，预估${est}）` : ""} 低于目标 ${high}，按${info.name}库存补领，本轮最多 ${want} 条${cap > 0 ? `（硬顶 ${cap}）` : "（未设硬上限）"}…`);
+        const gap = Math.max(0, Math.floor(high - est));
+        const want = Math.min(batch, room, gap);
+        if (want < 1) {
+          CLAIM_BG.endReason = "reached";
+          claimAutoSetMsg(`账号预估合计约 ${est} 条，已贴近目标 ${high}，自动补领停止 ✓`, "ok");
+          break;
+        }
+        claimAutoSetMsg(`合计 ${mine}${inflight > 0 ? `（在途${inflight}，预估${est}）` : ""} 低于目标 ${high}（还差约 ${gap} 条），按${info.name}库存补领，本轮最多 ${want} 条${cap > 0 ? `（硬顶 ${cap}）` : ""}…`);
 
         const total = await queryClaimTotal(token, type, scope);
         CLAIM_COUNTS[type] = total;
