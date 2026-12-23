@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.1圣诞特别版";
+  const VERSION = "3.0.2圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1599,7 +1599,7 @@
     // 勾选后台挂机：校验后让扩展另开后台标签承接
     const form = readAutoClaimForm();
     if (form.error) { claimAutoSetMsg(form.error, "err"); return; }
-    claimAutoSetMsg("正在启动后台挂机标签…");
+    claimAutoSetMsg("正在打开监控小窗…");
     try {
       const r = await bgRequest("sacp-claim-bg-start", Object.assign({ mode: "count" }, form.cfg), 8000);
       if (!r || !r.ok) throw new Error((r && r.error) || "扩展返回失败");
@@ -1611,7 +1611,7 @@
       $("claimBtn").disabled = true;
       $("claimRefresh").disabled = true;
       setClaimControlsDisabled(true);
-      claimAutoSetMsg("后台挂机已启动：可关闭本弹窗，领取会在独立标签继续，达到目标或异常停止时会系统通知。", "ok");
+      claimAutoSetMsg("监控小窗已启动：可关闭本弹窗，领取会在独立小窗继续，可最小化；达到目标或异常停止时会系统通知。", "ok");
       bgStopPolling();
       CLAIM_BG.pollTimer = setInterval(bgRefreshMirror, 2000);
     } catch (e) {
@@ -1626,7 +1626,7 @@
     if (CLAIM_BG.isBgTab || !bgPrefOn()) { runGuardClaim(); return; }
     const form = readGuardForm();
     if (form.error) { guardSetMsg(form.error, "err"); return; }
-    guardSetMsg("正在启动后台守护标签…");
+    guardSetMsg("正在打开守护监控小窗…");
     try {
       const r = await bgRequest("sacp-claim-bg-start", form.cfg, 8000);
       if (!r || !r.ok) throw new Error((r && r.error) || "扩展返回失败");
@@ -1652,7 +1652,7 @@
   async function requestClaimStop() {
     if (!CLAIM_BG.isBgTab && CLAIM_BG.mirror) {
       try { await bgRequest("sacp-claim-bg-stop", {}, 4000); } catch (e) {}
-      (CLAIM_BG.mode === "guard" ? guardSetMsg : claimAutoSetMsg)("已通知后台标签停止，等待当前请求结束…", "");
+      (CLAIM_BG.mode === "guard" ? guardSetMsg : claimAutoSetMsg)("已通知监控窗停止，等待当前请求结束…", "");
       return;
     }
     CLAIM_AUTO_STOP = true;
@@ -1731,13 +1731,13 @@
         stale: ["err", "水位守护已停止（连续异常）"],
         stopped: ["", "水位守护已停止"],
         error: ["err", "水位守护异常停止"],
-        interrupted: ["err", "守护被中断（标签被关闭或扩展重载）"]
+        interrupted: ["err", "守护被中断（监控窗被关闭或扩展重载）"]
       } : {
         reached: ["ok", "后台挂机已完成目标"],
         stale: ["err", "后台挂机已自动停止（连续无有效领取）"],
         stopped: ["", "后台挂机已停止"],
         error: ["err", "后台挂机异常停止"],
-        interrupted: ["err", "后台挂机被中断（标签被关闭或扩展重载）"]
+        interrupted: ["err", "后台挂机被中断（监控窗被关闭或扩展重载）"]
       };
       const hit = map[st.status] || ["", isGuard ? "水位守护已结束" : "后台挂机已结束"];
       setM(`${hit[1]}：${st.msg || ""}（累计 ${Number(st.accumulated) || 0} 条）`, hit[0]);
@@ -1750,7 +1750,7 @@
     const banner = $("claimBgBanner");
     if (banner) {
       banner.hidden = false;
-      banner.textContent = "本页是后台挂机执行标签：领取在此继续，关闭本标签即停止；可直接查看进度、点停止或复制本次名称。";
+      banner.textContent = "本窗口是挂机运行窗：领取在此继续，可点窗口「－」最小化；关闭本窗口即停止。可直接查看进度、点停止或复制本次名称。";
     }
     const bgCb0 = $("claimBgMode");
     if (bgCb0) { bgCb0.checked = true; bgCb0.disabled = true; }
