@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.11.0圣诞特别版";
+  const VERSION = "2.12.0圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -163,6 +163,18 @@
       const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
       const obj = JSON.parse(new TextDecoder().decode(bytes));
       return obj.displayName || obj.username || "";
+    } catch (e) { return ""; }
+  }
+
+  // 从 TOKEN 解出本人 employeeNo（工号），台账按 qualityUser=工号 过滤
+  function tokenEmployeeNo(token) {
+    try {
+      const part = String(token || "").split(".")[1] || "";
+      if (!part) return "";
+      const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+      const bin = atob(b64 + "=".repeat((4 - b64.length % 4) % 4));
+      const obj = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
+      return obj.employeeNo || obj.username || "";
     } catch (e) { return ""; }
   }
 
@@ -796,7 +808,8 @@
     hbTimer: null,        // 后台标签 → 扩展 的进度心跳
     pollTimer: null,      // 弹窗 → 扩展 的状态轮询
     endReason: "",
-    snap: { status: "idle", type: "", target: 0, accumulated: 0, round: 0, msg: "", cls: "" }
+    mode: "count",        // count=定额自动领取；guard=水位守护
+    snap: { status: "idle", mode: "count", type: "", target: 0, accumulated: 0, round: 0, msg: "", cls: "" }
   };
   function bgPrefOn() { try { return localStorage.getItem(CLAIM_BG_PREF) === "1"; } catch (e) { return false; } }
   function bgSetPref(v) { try { localStorage.setItem(CLAIM_BG_PREF, v ? "1" : "0"); } catch (e) {} }
@@ -822,15 +835,22 @@
     }
     bgSync({ msg: text || "", cls: cls || "" });
   }
+  function guardSetMsg(text, cls) {
+    const el = $("claimGuardMsg");
+    if (el) {
+      el.textContent = text || "";
+      el.className = cls || "hint";
+    }
+    bgSync({ msg: text || "", cls: cls || "" });
+  }
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
   function syncClaimAuthUI() {
-    const start = $("claimAutoStart");
-    const stop = $("claimAutoStop");
-    if (start) start.disabled = CLAIM_AUTO_RUNNING;
-    if (stop) stop.disabled = !CLAIM_AUTO_RUNNING;
+    const running = CLAIM_AUTO_RUNNING;
+    ["claimAutoStart", "claimGuardStart"].forEach(id => { const b = $(id); if (b) b.disabled = running; });
+    ["claimAutoStop", "claimGuardStop"].forEach(id => { const b = $(id); if (b) b.disabled = !running; });
   }
   function setClaimControlsDisabled(disabled) {
-    ["claimCount", "claimTarget"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
+    ["claimCount", "claimTarget", "guardHigh", "guardBatch", "guardInterval"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
     document.querySelectorAll("#claimTypeBox .claim-type, #claimScopeBox input[name='claimScope'], #claimPresets .claim-preset")
       .forEach(el => { el.disabled = disabled; });
   }
@@ -1178,7 +1198,8 @@
     CLAIM_AUTO_STOP = false;
     CLAIM_LAST_NAMES = [];
     CLAIM_BG.endReason = "";
-    bgSync({ status: "running", type, target, accumulated: 0, round: 0, msg: "开始自动领取…", cls: "" });
+    CLAIM_BG.mode = "count";
+    bgSync({ status: "running", mode: "count", type, target, accumulated: 0, round: 0, msg: "开始自动领取…", cls: "" });
     if (CLAIM_BG.isBgTab) bgStartHeartbeat();
     syncClaimAuthUI();
     $("claimBtn").disabled = true;
@@ -1276,6 +1297,147 @@
     }
   }
 
+  // ---------- 水位守护：分别监控本人行车/泊车「质检中」余量，低于阈值按批补领 ----------
+  const GUARD_CFG_KEY = "sacp_guard_cfg";
+  function guardLowLine(cfg) { return Math.max(0, cfg.high - cfg.batch); }
+  function readGuardForm() {
+    const token = getToken();
+    if (!token) return { error: "请先粘贴或自动获取 TOKEN" };
+    const high = parseInt($("guardHigh").value, 10);
+    const batch = parseInt($("guardBatch").value, 10);
+    const intervalSec = parseInt($("guardInterval").value, 10);
+    if (!(high > 0)) return { error: "目标水位必须是正整数" };
+    if (!(batch > 0)) return { error: "每批数量必须是正整数" };
+    if (!(intervalSec >= 10)) return { error: "检查间隔至少 10 秒" };
+    if (high <= batch) return { error: "目标水位需大于每批数量（触发线 = 目标水位 − 每批数量）" };
+    return { token, cfg: { mode: "guard", high, batch, intervalSec, scope: claimScopeVal(), types: ["driving", "parking"] } };
+  }
+  // 本人某分类「质检中（qualityStatus=1）」数量；taskTypeCode 必须传单值字符串（数组会 500）
+  async function queryMyDoingTotal(token, typeKey) {
+    const emp = tokenEmployeeNo(token);
+    if (!emp) throw new Error("无法从 TOKEN 解析工号");
+    const info = CLAIM_TYPES[typeKey];
+    const j = await sacpPost(token, CFG.api || DEFAULT_CONFIG.api, {
+      ...BASE_BODY,
+      qualityUser: emp,
+      qualityStatusList: [1],
+      taskTypeCode: info.code,
+      pageNo: 1,
+      pageSize: 1
+    });
+    return Number((j.data || {}).total) || 0;
+  }
+  // 单次补一批：中间扩散取数 + 提交（提交内每 200 一片）；公共池空/凑不到返回 reason
+  async function guardTopUp(token, typeKey, scope, want) {
+    const total = await queryClaimTotal(token, typeKey, scope);
+    CLAIM_COUNTS[typeKey] = total;
+    renderClaimCounts();
+    if (total <= 0) return { submitted: 0, poolTotal: 0, reason: "empty" };
+    const need = Math.min(want, total);
+    const r = await fetchClaimItems(token, typeKey, scope, need, total);
+    if (!r.items.length) return { submitted: 0, poolTotal: total, reason: "no-items" };
+    const res = await submitClaim(token, r.items.map(x => x.id));
+    return { submitted: res.done, poolTotal: total, names: r.items.map(x => x.name).filter(Boolean) };
+  }
+  // 可被停止快速打断的等待（每 300ms 检查一次）
+  function guardSleep(ms) {
+    return new Promise(resolve => {
+      const t0 = Date.now();
+      (function tick() {
+        if (CLAIM_AUTO_STOP || Date.now() - t0 >= ms) resolve();
+        else setTimeout(tick, 300);
+      })();
+    });
+  }
+  async function runGuardClaim(cfg0) {
+    let token, cfg;
+    if (cfg0 && cfg0.mode === "guard") {
+      token = getToken();
+      cfg = cfg0;
+    } else {
+      const form = readGuardForm();
+      if (form.error) { guardSetMsg(form.error, "err"); bgReportDone("error", 0, 0, form.error); return; }
+      token = form.token; cfg = form.cfg;
+    }
+    if (!token) { const e = "请先粘贴或自动获取 TOKEN"; guardSetMsg(e, "err"); bgReportDone("error", 0, 0, e); return; }
+    const low = guardLowLine(cfg);
+    CLAIM_AUTO_RUNNING = true;
+    CLAIM_AUTO_STOP = false;
+    CLAIM_LAST_NAMES = [];
+    CLAIM_BG.mode = "guard";
+    CLAIM_BG.endReason = "";
+    bgSync({ status: "running", mode: "guard", target: cfg.high, accumulated: 0, round: 0, msg: "水位守护启动…", cls: "" });
+    if (CLAIM_BG.isBgTab) bgStartHeartbeat();
+    syncClaimAuthUI();
+    $("claimBtn").disabled = true;
+    $("claimRefresh").disabled = true;
+    setClaimControlsDisabled(true);
+
+    let totalFilled = 0, cycle = 0;
+    try {
+      while (!CLAIM_AUTO_STOP) {
+        cycle++;
+        const parts = [];
+        let fatal = null;
+        for (const type of cfg.types) {
+          if (CLAIM_AUTO_STOP) break;
+          const info = CLAIM_TYPES[type];
+          let mine;
+          try {
+            mine = await queryMyDoingTotal(token, type);
+          } catch (e) { fatal = e; CLAIM_BG.endReason = "error"; break; }
+
+          if (mine > low) { parts.push(`${info.name}${mine}条`); continue; }
+
+          guardSetMsg(`${info.name}余量 ${mine} ≤ 阈值 ${low}，开始补领 ${cfg.batch} 条…`, "");
+          try {
+            const up = await guardTopUp(token, type, cfg.scope, cfg.batch);
+            if (up.submitted > 0) {
+              totalFilled += up.submitted;
+              if (up.names && up.names.length) {
+                CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(up.names);
+                $("claimCopyRow").hidden = false;
+                $("claimCopyNames").textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
+                $("claimCopyMsg").textContent = "";
+              }
+              await sleep(1500); // 等领取记录落库后复查本人水位
+              let after = null;
+              try { after = await queryMyDoingTotal(token, type); } catch (e) {}
+              parts.push(`${info.name}${mine}→${after == null ? "?" : after}（提交${up.submitted}）`);
+              guardSetMsg(`第${cycle}轮 ${info.name}提交 ${up.submitted} 条，当前待做约 ${after == null ? mine + up.submitted : after} 条；累计补领 ${totalFilled}`, "ok");
+            } else {
+              parts.push(`${info.name}${mine}条/暂无可领`);
+              guardSetMsg(`${info.name}余量 ${mine} 偏低，但公共池暂无可领数据，下个周期再试（累计补领 ${totalFilled}）`, "");
+            }
+          } catch (e) {
+            fatal = e; CLAIM_BG.endReason = "error"; break;
+          }
+        }
+        if (fatal) throw fatal;
+        if (CLAIM_AUTO_STOP) { CLAIM_BG.endReason = "stopped"; break; }
+        bgSync({ round: cycle, accumulated: totalFilled });
+        await guardSleep(cfg.intervalSec * 1000);
+        if (!CLAIM_AUTO_STOP) {
+          guardSetMsg(`第 ${cycle} 轮巡检：${parts.join("，")}；阈值 ${low}，${cfg.intervalSec}s 后再查（累计补领 ${totalFilled}）`, "");
+        }
+      }
+      if (CLAIM_AUTO_STOP) guardSetMsg(`守护已停止，本次累计补领 ${totalFilled} 条`, "");
+    } catch (e) {
+      CLAIM_BG.endReason = "error";
+      guardSetMsg("水位守护失败：" + (e && e.message ? e.message : e), "err");
+    } finally {
+      const bgStatus = CLAIM_BG.endReason || "stopped";
+      CLAIM_AUTO_RUNNING = false;
+      CLAIM_AUTO_STOP = false;
+      CLAIM_BG.mode = "count";
+      syncClaimAuthUI();
+      $("claimBtn").disabled = false;
+      $("claimRefresh").disabled = false;
+      setClaimControlsDisabled(false);
+      if (CLAIM_BG.isBgTab) bgReportDone(bgStatus, totalFilled, cfg.high, CLAIM_BG.snap.msg);
+    }
+  }
+
   $("claimBtn").addEventListener("click", async () => {
     const token = getToken();
     if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
@@ -1317,9 +1479,10 @@
     if (form.error) { claimAutoSetMsg(form.error, "err"); return; }
     claimAutoSetMsg("正在启动后台挂机标签…");
     try {
-      const r = await bgRequest("sacp-claim-bg-start", form.cfg, 8000);
+      const r = await bgRequest("sacp-claim-bg-start", Object.assign({ mode: "count" }, form.cfg), 8000);
       if (!r || !r.ok) throw new Error((r && r.error) || "扩展返回失败");
       try { sessionStorage.setItem("sacp_bg_watching", "1"); } catch (e) {}
+      CLAIM_BG.mode = "count";
       CLAIM_BG.mirror = true;
       CLAIM_AUTO_RUNNING = true;
       syncClaimAuthUI();
@@ -1332,19 +1495,50 @@
     } catch (e) {
       CLAIM_AUTO_RUNNING = false;
       syncClaimAuthUI();
-      claimAutoSetMsg("后台挂机需 2.4.0 及以上版扩展，并在 edge://extensions 重新加载扩展后再试；本次未启动。也可取消「后台挂机」直接在弹窗内运行。（" + (e && e.message ? e.message : e) + "）", "err");
+      claimAutoSetMsg("后台挂机需新版扩展支持，请在 edge://extensions 重新加载扩展后再试；本次未启动。也可取消「后台挂机」直接在弹窗内运行。（" + (e && e.message ? e.message : e) + "）", "err");
     }
   });
-  $("claimAutoStop").addEventListener("click", async () => {
-    // 弹窗正在镜像后台任务：通知扩展让后台标签停止
-    if (!CLAIM_BG.isBgTab && (CLAIM_BG.mirror || CLAIM_BG.snap.status === "running")) {
+
+  // 水位守护开始：同样支持后台标签 / 弹窗内两种运行方式
+  $("claimGuardStart").addEventListener("click", async () => {
+    if (CLAIM_BG.isBgTab || !bgPrefOn()) { runGuardClaim(); return; }
+    const form = readGuardForm();
+    if (form.error) { guardSetMsg(form.error, "err"); return; }
+    guardSetMsg("正在启动后台守护标签…");
+    try {
+      const r = await bgRequest("sacp-claim-bg-start", form.cfg, 8000);
+      if (!r || !r.ok) throw new Error((r && r.error) || "扩展返回失败");
+      try { sessionStorage.setItem("sacp_bg_watching", "1"); } catch (e) {}
+      CLAIM_BG.mode = "guard";
+      CLAIM_BG.mirror = true;
+      CLAIM_AUTO_RUNNING = true;
+      syncClaimAuthUI();
+      $("claimBtn").disabled = true;
+      $("claimRefresh").disabled = true;
+      setClaimControlsDisabled(true);
+      guardSetMsg("后台水位守护已启动：可关闭本弹窗，余量低于阈值会自动补领，停止 / 异常时系统通知。", "ok");
+      bgStopPolling();
+      CLAIM_BG.pollTimer = setInterval(bgRefreshMirror, 2000);
+    } catch (e) {
+      CLAIM_AUTO_RUNNING = false;
+      syncClaimAuthUI();
+      guardSetMsg("后台守护需 2.5.0 及以上版扩展，请在 edge://extensions 重新加载扩展后再试；本次未启动。也可取消「后台挂机」在弹窗内运行。（" + (e && e.message ? e.message : e) + "）", "err");
+    }
+  });
+
+  // 停止：弹窗镜像后台任务时通知扩展；本地 / 后台标签内直接置停止标志
+  async function requestClaimStop() {
+    if (!CLAIM_BG.isBgTab && CLAIM_BG.mirror) {
       try { await bgRequest("sacp-claim-bg-stop", {}, 4000); } catch (e) {}
-      claimAutoSetMsg("已通知后台标签停止，等待当前请求结束…", "");
+      (CLAIM_BG.mode === "guard" ? guardSetMsg : claimAutoSetMsg)("已通知后台标签停止，等待当前请求结束…", "");
       return;
     }
     CLAIM_AUTO_STOP = true;
     claimAutoSetMsg("正在停止自动领取…", "");
-  });
+    guardSetMsg("正在停止守护…", "");
+  }
+  $("claimAutoStop").addEventListener("click", requestClaimStop);
+  $("claimGuardStop").addEventListener("click", requestClaimStop);
   $("claimScopeBox").addEventListener("change", () => {
     resetClaimConfirm();
     CLAIM_COUNTS = { driving: null, parking: null };
@@ -1390,8 +1584,15 @@
       try { sessionStorage.setItem("sacp_bg_watching", "1"); } catch (e) {}
       bgSetLocalRunning(true);
       const acc = Number(st.accumulated) || 0, tg = Number(st.target) || 0;
-      const prefix = st.status === "starting" ? "[后台挂机启动中] " : "[后台挂机] ";
-      claimAutoSetMsg(prefix + (st.msg || "运行中…") + `（累计 ${acc}/${tg || "?"}）`, st.cls || "");
+      const isGuard = st.mode === "guard";
+      const setM = isGuard ? guardSetMsg : claimAutoSetMsg;
+      if (isGuard) {
+        const prefix = st.status === "starting" ? "[后台守护启动中] " : "[后台守护] ";
+        setM(prefix + (st.msg || "运行中…") + `（累计补领 ${acc} 条）`, st.cls || "");
+      } else {
+        const prefix = st.status === "starting" ? "[后台挂机启动中] " : "[后台挂机] ";
+        setM(prefix + (st.msg || "运行中…") + `（累计 ${acc}/${tg || "?"}）`, st.cls || "");
+      }
       return;
     }
     let wasWatching = false;
@@ -1400,15 +1601,23 @@
       bgStopPolling();
       bgSetLocalRunning(false);
       try { sessionStorage.removeItem("sacp_bg_watching"); } catch (e) {}
-      const map = {
+      const isGuard = st.mode === "guard";
+      const setM = isGuard ? guardSetMsg : claimAutoSetMsg;
+      const map = isGuard ? {
+        reached: ["ok", "水位守护已结束"],
+        stale: ["err", "水位守护已停止（连续异常）"],
+        stopped: ["", "水位守护已停止"],
+        error: ["err", "水位守护异常停止"],
+        interrupted: ["err", "守护被中断（标签被关闭或扩展重载）"]
+      } : {
         reached: ["ok", "后台挂机已完成目标"],
         stale: ["err", "后台挂机已自动停止（连续无有效领取）"],
         stopped: ["", "后台挂机已停止"],
         error: ["err", "后台挂机异常停止"],
         interrupted: ["err", "后台挂机被中断（标签被关闭或扩展重载）"]
       };
-      const hit = map[st.status] || ["", "后台挂机已结束"];
-      claimAutoSetMsg(`${hit[1]}：${st.msg || ""}（累计 ${Number(st.accumulated) || 0} 条）`, hit[0]);
+      const hit = map[st.status] || ["", isGuard ? "水位守护已结束" : "后台挂机已结束"];
+      setM(`${hit[1]}：${st.msg || ""}（累计 ${Number(st.accumulated) || 0} 条）`, hit[0]);
     } else {
       bgStopPolling();
     }
@@ -1426,27 +1635,36 @@
     let hello = null;
     try { hello = await bgRequest("sacp-claim-bg-hello", {}, 5000); } catch (e) {}
     const cfg = hello && hello.config;
-    if (!cfg || !cfg.count || !cfg.target) {
+    const isGuard = cfg && cfg.mode === "guard";
+    const valid = isGuard ? (cfg.high && cfg.batch) : (cfg && cfg.count && cfg.target);
+    if (!cfg || !valid) {
       claimAutoSetMsg("未找到有效的挂机任务配置（扩展可能已重载或任务已结束）；可在本页直接设置后开始。", "err");
+      guardSetMsg("未找到有效的守护配置；可在本页直接设置后开启。", "err");
       return;
     }
     try {
-      if (cfg.type) {
-        const tb = document.querySelector(`#claimTypeBox .claim-type[data-type="${cfg.type}"]`);
-        if (tb) tb.click();
-      }
       if (cfg.scope) {
         const rb = document.querySelector(`#claimScopeBox input[name="claimScope"][value="${cfg.scope}"]`);
         if (rb) { rb.checked = true; rb.dispatchEvent(new Event("change")); }
       }
-      if (cfg.count) { $("claimCount").value = String(cfg.count); syncClaimPresets(); }
-      if (cfg.target) $("claimTarget").value = String(cfg.target);
+      if (isGuard) {
+        if (cfg.high) $("guardHigh").value = String(cfg.high);
+        if (cfg.batch) $("guardBatch").value = String(cfg.batch);
+        if (cfg.intervalSec) $("guardInterval").value = String(cfg.intervalSec);
+      } else {
+        if (cfg.type) {
+          const tb = document.querySelector(`#claimTypeBox .claim-type[data-type="${cfg.type}"]`);
+          if (tb) tb.click();
+        }
+        if (cfg.count) { $("claimCount").value = String(cfg.count); syncClaimPresets(); }
+        if (cfg.target) $("claimTarget").value = String(cfg.target);
+      }
     } catch (e) {}
     // 等启动流程回填 / 自动获取 TOKEN（最多约 15s），避免抢跑误报无 TOKEN
     let bootTok = getToken();
     for (let i = 0; i < 25 && !bootTok; i++) { await sleep(600); bootTok = getToken(); }
-    // 若标签打开后立刻被请求停止，runAutoClaim 启动后的首次心跳会拿到停止标志
-    setTimeout(() => { runAutoClaim(); }, 300);
+    // 若标签打开后立刻被请求停止，启动后的首次心跳会拿到停止标志
+    setTimeout(() => { if (isGuard) runGuardClaim(cfg); else runAutoClaim(); }, 300);
   }
   async function bgInit() {
     const bgCb = $("claimBgMode");
@@ -1454,6 +1672,27 @@
       bgCb.checked = bgPrefOn();
       bgCb.addEventListener("change", () => bgSetPref(bgCb.checked));
     }
+    // 水位守护参数记忆
+    try {
+      const saved = JSON.parse(localStorage.getItem(GUARD_CFG_KEY) || "null");
+      if (saved) {
+        if (saved.high) $("guardHigh").value = String(saved.high);
+        if (saved.batch) $("guardBatch").value = String(saved.batch);
+        if (saved.intervalSec) $("guardInterval").value = String(saved.intervalSec);
+      }
+      ["guardHigh", "guardBatch", "guardInterval"].forEach(id => {
+        const el = $(id);
+        if (el) el.addEventListener("change", () => {
+          try {
+            localStorage.setItem(GUARD_CFG_KEY, JSON.stringify({
+              high: parseInt($("guardHigh").value, 10) || 300,
+              batch: parseInt($("guardBatch").value, 10) || 200,
+              intervalSec: parseInt($("guardInterval").value, 10) || 60
+            }));
+          } catch (e) {}
+        });
+      });
+    } catch (e) {}
     if (CLAIM_BG.isBgTab) {
       await bgBootTab();
       return;
