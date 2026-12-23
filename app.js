@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.8.0圣诞特别版";
+  const VERSION = "2.8.1圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1009,15 +1009,17 @@
         renderClaimCounts();
         $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
         if (total <= 0) {
-          claimAutoSetMsg(`${info.name}当前没有可领取的数据，已停止`, "err");
-          break;
+          claimAutoSetMsg(`${info.name}当前没有可领取的数据，0.5 秒后自动重试…（已累计 ${accumulated}/${target}）`);
+          await sleep(500);
+          continue;
         }
 
         const effective = Math.min(want, total);
         const r = await fetchClaimItems(token, type, scope, effective, total);
         if (!r.items.length) {
-          claimAutoSetMsg(`本轮未凑到${info.name}可领取的数据，已停止`, "err");
-          break;
+          claimAutoSetMsg(`本轮未凑到${info.name}可领取的数据，0.5 秒后自动重试…（已累计 ${accumulated}/${target}）`);
+          await sleep(500);
+          continue;
         }
         const names = r.items.map(x => x.name).filter(Boolean);
         const res = await submitClaim(token, r.items.map(x => x.id));
