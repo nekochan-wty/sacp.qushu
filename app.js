@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.10.0圣诞特别版";
+  const VERSION = "2.10.1圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1127,6 +1127,8 @@
 
     let accumulated = 0;
     let round = 0;
+    let stale = 0;
+    const MAX_STALE = 5; // 连续无效轮次上限：库存为0/没凑到/提交未扣库存，达到后自动停止
     try {
       while (!CLAIM_AUTO_STOP && accumulated < target) {
         const remaining = target - accumulated;
@@ -1138,7 +1140,9 @@
         renderClaimCounts();
         $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
         if (total <= 0) {
-          claimAutoSetMsg(`${info.name}当前没有可领取的数据，0.5 秒后自动重试…（已累计 ${accumulated}/${target}）`);
+          stale++;
+          if (stale >= MAX_STALE) { claimAutoSetMsg(`连续 ${MAX_STALE} 轮无可领取数据（可能已被他人领走或库存未刷新），已自动停止`, "err"); break; }
+          claimAutoSetMsg(`${info.name}当前没有可领取的数据，0.5 秒后自动重试…（连续无效 ${stale}/${MAX_STALE}，已累计 ${accumulated}/${target}）`);
           await sleep(500);
           continue;
         }
@@ -1146,7 +1150,9 @@
         const effective = Math.min(want, total);
         const r = await fetchClaimItems(token, type, scope, effective, total);
         if (!r.items.length) {
-          claimAutoSetMsg(`本轮未凑到${info.name}可领取的数据，0.5 秒后自动重试…（已累计 ${accumulated}/${target}）`);
+          stale++;
+          if (stale >= MAX_STALE) { claimAutoSetMsg(`连续 ${MAX_STALE} 轮无可领取数据（可能已被他人领走或库存未刷新），已自动停止`, "err"); break; }
+          claimAutoSetMsg(`本轮未凑到${info.name}可领取的数据，0.5 秒后自动重试…（连续无效 ${stale}/${MAX_STALE}，已累计 ${accumulated}/${target}）`);
           await sleep(500);
           continue;
         }
@@ -1160,10 +1166,13 @@
           CLAIM_COUNTS[type] = after; renderClaimCounts();
         }
         if (delta <= 0) {
-          claimAutoSetMsg(`本轮提交后库存未扣除，0.5 秒后自动重试…（已累计 ${accumulated}/${target}）`);
+          stale++;
+          if (stale >= MAX_STALE) { claimAutoSetMsg(`连续 ${MAX_STALE} 轮提交后库存未扣除（数据可能已被他人领走），已自动停止`, "err"); break; }
+          claimAutoSetMsg(`本轮提交后库存未扣除，0.5 秒后自动重试…（连续无效 ${stale}/${MAX_STALE}，已累计 ${accumulated}/${target}）`);
           await sleep(500);
           continue;
         }
+        stale = 0;
         accumulated += delta;
         round++;
         CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(names);
