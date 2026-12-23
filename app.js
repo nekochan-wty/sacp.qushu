@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.12.3圣诞特别版";
+  const VERSION = "2.13.0圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1138,7 +1138,9 @@
         renderClaimCounts();
       } catch (e) {}
       $("claimPoolInfo").textContent = `${info.name}可用 ${after != null ? after : (CLAIM_COUNTS[p.type] == null ? "--" : CLAIM_COUNTS[p.type])} 条`;
-      claimSetMsg(`已领取 ${got} 条${info.name}✓` + (after != null ? `，${info.name}剩余 ${after} 条` : "") + (passed > got ? `（已提交 ${passed} 条）` : ""), "ok");
+      const clampTip = p.requested > got ? `（申请 ${p.requested} 条，受库存或账号上限按实领 ${got}）` : "";
+      const mineTip = p.mineTotal != null ? `；领后账号合计约 ${p.mineTotal + got} 条（以台账为准，硬顶 ${p.cap}）` : "";
+      claimSetMsg(`已领取 ${got} 条${info.name}✓` + (after != null ? `，${info.name}剩余 ${after} 条` : "") + (passed > got ? `（已提交 ${passed} 条）` : "") + clampTip + mineTip, "ok");
       resetClaimConfirm();
     } catch (e) {
       claimSetMsg("领取失败：" + (e && e.message ? e.message : e), "err");
@@ -1150,14 +1152,17 @@
     }
   }
 
-  // 读取并校验自动领取表单（本地运行与后台挂机启动共用）
+  // 读取并校验自动补领表单（本地运行与后台挂机启动共用）
   function readAutoClaimForm() {
     const token = getToken();
     if (!token) return { error: "请先粘贴或自动获取 TOKEN" };
-    const n = parseInt($("claimCount").value, 10);
-    if (!(n > 0)) return { error: "领取数量必须是正整数" };
-    // 只保留一个数量：手动按当前库存有多少领多少；自动以该数为累计目标重试凑满
-    return { token, cfg: { type: CLAIM_TYPE, scope: claimScopeVal(), count: n, target: n } };
+    // 自动补到上限：领取量由账号合计余量与 high/cap 决定，不再读取手动数量框。
+    // count/target 仅为兼容旧扩展壳后台协议（壳要求正数），真实停止以 runAutoClaim 内水位判定为准。
+    const lim = claimLimits();
+    return {
+      token,
+      cfg: { type: CLAIM_TYPE, scope: claimScopeVal(), high: lim.high, cap: lim.cap, count: 200, target: lim.high }
+    };
   }
   // 后台标签：把终态回报给扩展（触发系统通知、写状态）
   function bgReportDone(status, accumulated, target, msg) {
@@ -1190,14 +1195,15 @@
       return;
     }
     const token = form.token;
-    const { type, scope, count: n, target } = form.cfg;
+    const { type, scope, high, cap } = form.cfg;
+    const batch = Number(form.cfg.count) || 200;
     const info = CLAIM_TYPES[type];
     CLAIM_AUTO_RUNNING = true;
     CLAIM_AUTO_STOP = false;
     CLAIM_LAST_NAMES = [];
     CLAIM_BG.endReason = "";
     CLAIM_BG.mode = "count";
-    bgSync({ status: "running", mode: "count", type, target, accumulated: 0, round: 0, msg: "开始自动领取…", cls: "" });
+    bgSync({ status: "running", mode: "count", type, target: high, accumulated: 0, round: 0, msg: "开始自动补领…", cls: "" });
     if (CLAIM_BG.isBgTab) bgStartHeartbeat();
     syncClaimAuthUI();
     $("claimBtn").disabled = true;
@@ -1207,12 +1213,44 @@
     let accumulated = 0;
     let round = 0;
     let stale = 0;
+    let inflight = 0;   // 已提交但本人合计台账尚未反映的“在途”数量，防止到账延迟时重复领
+    let lastMine = null;
+    let planned = null; // 预计补领空间，仅用于进度分母 / 通知展示
     const MAX_STALE = 5; // 连续无效轮次上限：库存为0/没凑到/提交未扣库存，达到后自动停止
     try {
-      while (!CLAIM_AUTO_STOP && accumulated < target) {
-        const remaining = target - accumulated;
-        const want = Math.min(n, remaining);
-        claimAutoSetMsg(`正在核对${info.name}库存…（已累计 ${accumulated}/${target}）`);
+      while (!CLAIM_AUTO_STOP) {
+        // 每轮先核对行车+泊车合计，并用合计增量核销在途
+        let dMine, pMine, mine;
+        try {
+          const pair = await queryMyTotalPair(token);
+          dMine = pair.driving; pMine = pair.parking; mine = pair.total;
+        } catch (e) { CLAIM_BG.endReason = "error"; throw e; }
+
+        if (inflight > 0 && lastMine != null) {
+          const grown = mine - lastMine;
+          if (grown > 0) inflight = Math.max(0, inflight - grown);
+        }
+        if (mine >= high) inflight = 0;
+        lastMine = mine;
+        const est = mine + inflight; // 保守预估：当前合计 + 尚未到账的已领数量
+        if (planned == null) {
+          planned = Math.max(1, high - mine);
+          bgSync({ target: planned });
+        }
+
+        if (est >= high) {
+          CLAIM_BG.endReason = "reached";
+          claimAutoSetMsg(`账号合计约 ${est} 条（行车${dMine}/泊车${pMine}${inflight > 0 ? `，在途${inflight}` : ""}），已到目标 ${high}，自动补领停止 ✓`, "ok");
+          break;
+        }
+        const room = Math.floor(cap - est);
+        if (room < 1) {
+          CLAIM_BG.endReason = "reached";
+          claimAutoSetMsg(`账号预估合计约 ${est} 条，已到硬上限 ${cap}，自动补领停止`, "ok");
+          break;
+        }
+        const want = Math.min(batch, room);
+        claimAutoSetMsg(`合计 ${mine}${inflight > 0 ? `（在途${inflight}，预估${est}）` : ""} 低于目标 ${high}，按${info.name}库存补领，本轮最多 ${want} 条（硬顶 ${cap}）…`);
 
         const total = await queryClaimTotal(token, type, scope);
         CLAIM_COUNTS[type] = total;
@@ -1220,8 +1258,8 @@
         $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
         if (total <= 0) {
           stale++;
-          if (stale >= MAX_STALE) { CLAIM_BG.endReason = "stale"; claimAutoSetMsg(`连续 ${MAX_STALE} 轮无可领取数据（可能已被他人领走或库存未刷新），已自动停止`, "err"); break; }
-          claimAutoSetMsg(`${info.name}当前没有可领取的数据，0.5 秒后自动重试…（连续无效 ${stale}/${MAX_STALE}，已累计 ${accumulated}/${target}）`);
+          if (stale >= MAX_STALE) { CLAIM_BG.endReason = "stale"; claimAutoSetMsg(`连续 ${MAX_STALE} 轮${info.name}无可领取数据（可能已被他人领走或库存未刷新），已自动停止（合计约 ${est}，本次累计 ${accumulated}）`, "err"); break; }
+          claimAutoSetMsg(`${info.name}当前没有可领取的数据，0.5 秒后自动重试…（${stale}/${MAX_STALE}，合计约 ${est}/${high}，累计 ${accumulated}）`);
           await sleep(500);
           continue;
         }
@@ -1230,8 +1268,8 @@
         const r = await fetchClaimItems(token, type, scope, effective, total);
         if (!r.items.length) {
           stale++;
-          if (stale >= MAX_STALE) { CLAIM_BG.endReason = "stale"; claimAutoSetMsg(`连续 ${MAX_STALE} 轮无可领取数据（可能已被他人领走或库存未刷新），已自动停止`, "err"); break; }
-          claimAutoSetMsg(`本轮未凑到${info.name}可领取的数据，0.5 秒后自动重试…（连续无效 ${stale}/${MAX_STALE}，已累计 ${accumulated}/${target}）`);
+          if (stale >= MAX_STALE) { CLAIM_BG.endReason = "stale"; claimAutoSetMsg(`连续 ${MAX_STALE} 轮未凑到${info.name}可领取数据，已自动停止（累计 ${accumulated}）`, "err"); break; }
+          claimAutoSetMsg(`本轮未凑到${info.name}可领取的数据，0.5 秒后自动重试…（${stale}/${MAX_STALE}，累计 ${accumulated}）`);
           await sleep(500);
           continue;
         }
@@ -1247,12 +1285,13 @@
         if (delta <= 0) {
           stale++;
           if (stale >= MAX_STALE) { CLAIM_BG.endReason = "stale"; claimAutoSetMsg(`连续 ${MAX_STALE} 轮提交后库存未扣除（数据可能已被他人领走），已自动停止`, "err"); break; }
-          claimAutoSetMsg(`本轮提交后库存未扣除，0.5 秒后自动重试…（连续无效 ${stale}/${MAX_STALE}，已累计 ${accumulated}/${target}）`);
+          claimAutoSetMsg(`本轮提交后库存未扣除，0.5 秒后自动重试…（${stale}/${MAX_STALE}，累计 ${accumulated}）`);
           await sleep(500);
           continue;
         }
         stale = 0;
         accumulated += delta;
+        inflight += delta;
         round++;
         bgSync({ accumulated, round });
         CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(names);
@@ -1263,13 +1302,8 @@
           $("claimCopyMsg").textContent = "";
         }
 
-        claimAutoSetMsg(`第 ${round} 轮领取 ${delta} 条，累计 ${accumulated}/${target}${after != null ? `，剩余 ${after}` : ""}`, "ok");
+        claimAutoSetMsg(`第 ${round} 轮领取 ${delta} 条，账号合计 ${mine}${inflight > 0 ? `+在途${inflight}` : ""}（预估 ${mine + inflight}/${high}，硬顶 ${cap}），本次累计 ${accumulated}`, "ok");
 
-        if (accumulated >= target) {
-          CLAIM_BG.endReason = "reached";
-          claimAutoSetMsg(`已达到目标 ${target} 条，自动停止 ✓`, "ok");
-          break;
-        }
         if (CLAIM_AUTO_STOP) { CLAIM_BG.endReason = "stopped"; break; }
         // 后端可能只扣除了提交数量的一部分：还有剩余就立即补领，不空等
         if (after != null && after > 0) {
@@ -1281,17 +1315,16 @@
       if (CLAIM_AUTO_STOP) claimAutoSetMsg(`已停止，本次累计领取 ${accumulated} 条`, "");
     } catch (e) {
       CLAIM_BG.endReason = "error";
-      claimAutoSetMsg("自动领取失败：" + (e && e.message ? e.message : e), "err");
+      claimAutoSetMsg("自动补领失败：" + (e && e.message ? e.message : e), "err");
     } finally {
-      const bgStatus = CLAIM_BG.endReason
-        || (CLAIM_AUTO_STOP ? "stopped" : (accumulated >= target ? "reached" : "stopped"));
+      const bgStatus = CLAIM_BG.endReason || (CLAIM_AUTO_STOP ? "stopped" : "stopped");
       CLAIM_AUTO_RUNNING = false;
       CLAIM_AUTO_STOP = false;
       syncClaimAuthUI();
       $("claimBtn").disabled = false;
       $("claimRefresh").disabled = false;
       setClaimControlsDisabled(false);
-      if (CLAIM_BG.isBgTab) bgReportDone(bgStatus, accumulated, target, CLAIM_BG.snap.msg);
+      if (CLAIM_BG.isBgTab) bgReportDone(bgStatus, accumulated, planned || high, CLAIM_BG.snap.msg);
     }
   }
 
@@ -1327,6 +1360,27 @@
       pageSize: 1
     });
     return Number((j.data || {}).total) || 0;
+  }
+  // 领取保护阈值：与水位守护共用「目标水位 high / 硬上限 cap」输入；默认目标 300、硬顶 380
+  // （350–380 作为台账延迟与在途领取的缓冲带，避免卡着 350 反复裁剪）。
+  function claimLimits() {
+    const read = (id, dft) => {
+      const el = $(id);
+      const v = el ? parseInt(el.value, 10) : NaN;
+      return Number.isFinite(v) && v > 0 ? v : dft;
+    };
+    const high = read("guardHigh", 300);
+    let cap = read("guardCap", 380);
+    if (cap < high) cap = high; // 领取侧兜底，避免可领空间为负
+    return { high, cap };
+  }
+  // 本人行车 + 泊车「质检中」合计
+  async function queryMyTotalPair(token) {
+    const [driving, parking] = await Promise.all([
+      queryMyDoingTotal(token, "driving"),
+      queryMyDoingTotal(token, "parking")
+    ]);
+    return { driving, parking, total: driving + parking };
   }
   // 单次补一批：中间扩散取数 + 提交（提交内每 200 一片）；公共池空/凑不到返回 reason
   async function guardTopUp(token, typeKey, scope, want) {
@@ -1481,17 +1535,39 @@
     const n = parseInt($("claimCount").value, 10);
     if (!(n > 0)) { claimSetMsg("领取数量必须是正整数", "err"); return; }
     const type = CLAIM_TYPE, info = CLAIM_TYPES[type], scope = claimScopeVal();
+    const { high, cap } = claimLimits();
     resetClaimConfirm();
     $("claimBtn").disabled = true;
-    claimSetMsg("正在核对" + info.name + "库存…");
+    claimSetMsg("正在核对账号质检中余量与" + info.name + "库存…");
     try {
+      let mine;
+      try {
+        mine = await queryMyTotalPair(token);
+      } catch (e) {
+        // 查不到本人余量就无法保证不超上限：安全优先，阻断本次提交
+        claimSetMsg("领取中止：无法获取账号质检中合计（" + (e && e.message ? e.message : e) + "），为避免超领未提交，请重试。", "err");
+        return;
+      }
+      if (mine.total >= high) {
+        claimSetMsg(`当前行车${mine.driving}/泊车${mine.parking}，合计 ${mine.total} 条已达目标 ${high}，不再领取；如确需多领，可在下方水位参数调高目标水位或硬上限后再试。`, "err");
+        return;
+      }
+      const room = Math.floor(cap - mine.total);
+      if (room < 1) {
+        claimSetMsg(`账号合计 ${mine.total} 条已达硬上限 ${cap}，不能再领。`, "err");
+        return;
+      }
       const total = await queryClaimTotal(token, type, scope);
       CLAIM_COUNTS[type] = total;
       renderClaimCounts();
       $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
       if (total <= 0) { claimSetMsg(`${info.name}当前没有可领取的数据`, "err"); return; }
-      const effectiveCount = Math.min(n, total);
-      CLAIM_PENDING = { type, scope, count: effectiveCount, requested: n, available: total };
+      const effectiveCount = Math.min(n, room, total);
+      if (effectiveCount < 1) { claimSetMsg("按账号上限与当前库存裁剪后，本次可领数量为 0，未提交。", "err"); return; }
+      CLAIM_PENDING = {
+        type, scope, count: effectiveCount, requested: n, available: total,
+        mineTotal: mine.total, cap
+      };
       await executeClaim(CLAIM_PENDING);
     } catch (e) {
       claimSetMsg("核对失败：" + (e && e.message ? e.message : e), "err");
@@ -1688,13 +1764,13 @@
         const tb = document.querySelector(`#claimTypeBox .claim-type[data-type="${cfg.type}"]`);
         if (tb) tb.click();
       }
+      if (cfg.high) $("guardHigh").value = String(cfg.high);
+      if (cfg.cap) $("guardCap").value = String(cfg.cap);
       if (isGuard) {
-        if (cfg.high) $("guardHigh").value = String(cfg.high);
         if (cfg.batch) $("guardBatch").value = String(cfg.batch);
         if (cfg.intervalSec) $("guardInterval").value = String(cfg.intervalSec);
-        if (cfg.cap) $("guardCap").value = String(cfg.cap);
-      } else {
-        if (cfg.count) { $("claimCount").value = String(cfg.count); syncClaimPresets(); }
+      } else if (cfg.count) {
+        $("claimCount").value = String(cfg.count); syncClaimPresets();
       }
     } catch (e) {}
     // 等启动流程回填 / 自动获取 TOKEN（最多约 15s），避免抢跑误报无 TOKEN
@@ -1726,7 +1802,7 @@
               high: parseInt($("guardHigh").value, 10) || 300,
               batch: parseInt($("guardBatch").value, 10) || 200,
               intervalSec: parseInt($("guardInterval").value, 10) || 60,
-              cap: parseInt($("guardCap").value, 10) || 350
+              cap: parseInt($("guardCap").value, 10) || 380
             }));
           } catch (e) {}
         });
