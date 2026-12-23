@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.9.0圣诞特别版";
+  const VERSION = "2.10.0圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -786,10 +786,7 @@
   let CLAIM_AUTO_TIMER = null;
   let CLAIM_AUTO_RUNNING = false;
   let CLAIM_AUTO_STOP = false;
-  let CLAIM_AUTHORIZED = false;
   const CLAIM_AUTO_KEY = "sacp_claim_auto";
-  const CLAIM_AUTH_KEY = "sacp_claim_auto_auth";
-  const CLAIM_AUTH_HASH = "373534db2c0c7215987cd3ec2a76e6ff0e33661c6292786d19cd0693523f093a";
   function claimSetMsg(text, cls) {
     const el = $("claimMsg");
     if (!el) return;
@@ -802,42 +799,17 @@
     el.textContent = text || "";
     el.className = cls || "hint";
   }
-  function claimAuthSetMsg(text, cls) {
-    const el = $("claimAuthMsg");
-    if (!el) return;
-    el.textContent = text || "";
-    el.className = cls || "hint";
-  }
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
-  async function sha256Text(text) {
-    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-    return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
-  }
   function syncClaimAuthUI() {
     const start = $("claimAutoStart");
     const stop = $("claimAutoStop");
-    if (start) start.disabled = !CLAIM_AUTHORIZED || CLAIM_AUTO_RUNNING;
+    if (start) start.disabled = CLAIM_AUTO_RUNNING;
     if (stop) stop.disabled = !CLAIM_AUTO_RUNNING;
   }
   function setClaimControlsDisabled(disabled) {
     ["claimCount", "claimTarget"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
     document.querySelectorAll("#claimTypeBox .claim-type, #claimScopeBox input[name='claimScope'], #claimPresets .claim-preset")
       .forEach(el => { el.disabled = disabled; });
-  }
-  async function unlockClaimAuto() {
-    const pass = ($("claimPassword").value || "").trim();
-    if (!pass) { claimAuthSetMsg("请先输入自动领取密码", "err"); return; }
-    const hash = await sha256Text(pass);
-    CLAIM_AUTHORIZED = hash === CLAIM_AUTH_HASH;
-    if (CLAIM_AUTHORIZED) {
-      try { localStorage.setItem(CLAIM_AUTH_KEY, "1"); } catch (e) {}
-      $("claimPassword").value = "";
-      claimAuthSetMsg("已解锁自动领取 ✓", "ok");
-    } else {
-      try { localStorage.removeItem(CLAIM_AUTH_KEY); } catch (e) {}
-      claimAuthSetMsg("密码错误，未解锁", "err");
-    }
-    syncClaimAuthUI();
   }
   function claimScopeVal() {
     const r = document.querySelector('#claimScopeBox input[name="claimScope"]:checked');
@@ -1136,7 +1108,6 @@
   }
 
   async function runAutoClaim() {
-    if (!CLAIM_AUTHORIZED) { claimAutoSetMsg("请先解锁自动领取", "err"); return; }
     const token = getToken();
     if (!token) { claimAutoSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
     const n = parseInt($("claimCount").value, 10);
@@ -1263,23 +1234,7 @@
     resetClaimConfirm();
     claimSetMsg("已取消", "");
   });
-  $("claimUnlock").addEventListener("click", unlockClaimAuto);
   $("claimAutoStart").addEventListener("click", runAutoClaim);
-  function setClaimAutoBoxVisible(show) {
-    const box = $("claimAutoBox");
-    if (box) box.hidden = !show;
-  }
-  function toggleClaimAutoBox() {
-    const box = $("claimAutoBox");
-    if (!box) return;
-    setClaimAutoBoxVisible(box.hidden);
-  }
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "F8" || e.code === "F8") {
-      e.preventDefault();
-      toggleClaimAutoBox();
-    }
-  });
   $("claimAutoStop").addEventListener("click", () => {
     CLAIM_AUTO_STOP = true;
     claimAutoSetMsg("正在停止自动领取…", "");
@@ -1303,7 +1258,6 @@
       syncClaimAuto();
     });
   }
-  try { CLAIM_AUTHORIZED = localStorage.getItem(CLAIM_AUTH_KEY) === "1"; } catch (e) {}
   syncClaimAuthUI();
   syncClaimAuto();
   syncClaimPresets();
