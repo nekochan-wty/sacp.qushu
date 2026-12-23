@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.6圣诞特别版";
+  const VERSION = "3.0.7圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -883,9 +883,11 @@
     ["claimAutoStop", "claimGuardStop"].forEach(id => { const b = $(id); if (b) b.disabled = !running; });
   }
   function setClaimControlsDisabled(disabled) {
-    ["claimCount", "guardHigh", "guardBatch", "guardInterval", "guardCap"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
-    document.querySelectorAll("#claimTypeBox .claim-type, #claimScopeBox input[name='claimScope'], #claimPresets .claim-preset")
+    ["claimCount", "guardHigh", "guardBatch", "guardInterval", "guardCap", "claimAutoTarget", "claimAutoAmount"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
+    document.querySelectorAll("#claimTypeBox .claim-type, #claimScopeBox input[name='claimScope'], #claimPresets .claim-preset, input[name='claimAutoGoal']")
       .forEach(el => { el.disabled = disabled; });
+    // 运行结束恢复时，按当前口径重新禁用另一组输入
+    if (!disabled && typeof syncAutoGoalUI === "function") syncAutoGoalUI();
   }
   function claimScopeVal() {
     const r = document.querySelector('#claimScopeBox input[name="claimScope"]:checked');
@@ -1190,16 +1192,47 @@
     }
   }
 
-  // 读取并校验自动补领表单（本地运行与后台挂机启动共用）
+  // 自动领取口径偏好：goal=target 贴账号目标总量；goal=amount 按本次领取条数
+  const AUTO_GOAL_KEY = "sacp_auto_goal_v307";
+  function autoGoalValue() {
+    const checked = document.querySelector("input[name='claimAutoGoal']:checked");
+    return checked && checked.value === "amount" ? "amount" : "target";
+  }
+  function syncAutoGoalUI() {
+    const goal = autoGoalValue();
+    const t = $("claimAutoTarget"), a = $("claimAutoAmount");
+    if (t) t.disabled = goal !== "target";
+    if (a) a.disabled = goal !== "amount";
+  }
+  function saveAutoGoalPref() {
+    try {
+      const amountEl = $("claimAutoAmount");
+      const amount = amountEl ? parseInt(amountEl.value, 10) : NaN;
+      localStorage.setItem(AUTO_GOAL_KEY, JSON.stringify({
+        goal: autoGoalValue(),
+        amount: Number.isFinite(amount) && amount > 0 ? amount : 200
+      }));
+    } catch (e) {}
+  }
+
+  // 读取并校验自动领取表单（本地运行与后台挂机启动共用）
   function readAutoClaimForm() {
     const token = getToken();
     if (!token) return { error: "请先粘贴或自动获取 TOKEN" };
-    // 自动补到上限：领取量由账号合计余量与 high/cap 决定，不再读取手动数量框。
-    // count/target 仅为兼容旧扩展壳后台协议（壳要求正数），真实停止以 runAutoClaim 内水位判定为准。
-    const lim = claimLimits();
+    const lim = claimLimits(); // high 与「自动水位」共用；cap=0 不封顶
+    const goal = autoGoalValue();
+    const amountEl = $("claimAutoAmount");
+    const amount = amountEl ? parseInt(amountEl.value, 10) : NaN;
+    if (goal === "amount" && !(amount > 0)) return { error: "按条数领取时，请填写正整数的领取总数" };
+    // count=每批提交基准（接口单批上限内），target 为进度分母；二者也兼容旧扩展壳协议（要求正数）。
     return {
       token,
-      cfg: { type: CLAIM_TYPE, scope: claimScopeVal(), high: lim.high, cap: lim.cap, count: 200, target: lim.high }
+      cfg: {
+        type: CLAIM_TYPE, scope: claimScopeVal(),
+        high: lim.high, cap: lim.cap,
+        goal, amount: goal === "amount" ? amount : 0,
+        count: 200, target: goal === "amount" ? amount : lim.high
+      }
     };
   }
   // 后台标签：把终态回报给扩展（触发系统通知、写状态）
@@ -1233,7 +1266,7 @@
       return;
     }
     const token = form.token;
-    const { type, scope, high, cap } = form.cfg;
+    const { type, scope, high, cap, goal, amount } = form.cfg;
     const batch = Number(form.cfg.count) || 200;
     const info = CLAIM_TYPES[type];
     CLAIM_AUTO_RUNNING = true;
@@ -1241,7 +1274,13 @@
     CLAIM_LAST_NAMES = [];
     CLAIM_BG.endReason = "";
     CLAIM_BG.mode = "count";
-    bgSync({ status: "running", mode: "count", type, target: high, accumulated: 0, round: 0, msg: "开始自动补领…", cls: "" });
+    bgSync({
+      status: "running", mode: "count", goal, type,
+      target: goal === "amount" ? amount : high,
+      accumulated: 0, round: 0,
+      msg: goal === "amount" ? `开始按条数自动领取（本次目标 ${amount} 条）…` : "开始自动补领…",
+      cls: ""
+    });
     if (CLAIM_BG.isBgTab) bgStartHeartbeat();
     syncClaimAuthUI();
     $("claimBtn").disabled = true;
@@ -1268,35 +1307,56 @@
           const grown = mine - lastMine;
           if (grown > 0) inflight = Math.max(0, inflight - grown);
         }
-        if (mine >= high) inflight = 0;
+        if (goal === "target" && mine >= high) inflight = 0;
         lastMine = mine;
         const est = mine + inflight; // 保守预估：当前合计 + 尚未到账的已领数量
-        if (planned == null) {
+        if (goal === "target" && planned == null) {
           planned = Math.max(1, high - mine);
           bgSync({ target: planned });
         }
 
-        if (est >= high) {
-          CLAIM_BG.endReason = "reached";
-          claimAutoSetMsg(`账号合计约 ${est} 条（行车${dMine}/泊车${pMine}${inflight > 0 ? `，在途${inflight}` : ""}），已到目标 ${high}，自动补领停止 ✓`, "ok");
-          break;
-        }
-        // cap=0 表示不设硬上限；gap 为距目标水位的保守缺口（已扣在途）。
-        // 最后一批按 gap 收窄，避免临近目标仍按整批提交而明显超领，尽量贴住目标总量。
+        // cap=0 表示不设硬上限；仅在用户显式填正数时按账号总量裁剪（两种口径共用）。
         const room = cap > 0 ? Math.floor(cap - est) : Infinity;
         if (cap > 0 && room < 1) {
           CLAIM_BG.endReason = "reached";
-          claimAutoSetMsg(`账号预估合计约 ${est} 条，已到硬上限 ${cap}，自动补领停止`, "ok");
+          claimAutoSetMsg(`账号预估合计约 ${est} 条，已到硬上限 ${cap}，自动领取停止`, "ok");
           break;
         }
-        const gap = Math.max(0, Math.floor(high - est));
-        const want = Math.min(batch, room, gap);
+
+        // 两种停止口径：
+        //  target=贴账号目标总量，gap 已扣在途，末批收窄防超领；
+        //  amount=按本次实际累计领取条数，领够 amount 即停，不看目标水位。
+        let want = 0;
+        if (goal === "amount") {
+          const remain = Math.max(0, Math.floor(amount - accumulated));
+          if (remain < 1) {
+            CLAIM_BG.endReason = "reached";
+            claimAutoSetMsg(`本次已累计领取 ${accumulated} 条，达到设定数量 ${amount}，自动领取停止 ✓`, "ok");
+            break;
+          }
+          want = Math.min(batch, room, remain);
+          claimAutoSetMsg(`按条数领取：本次已领 ${accumulated}/${amount} 条，本轮按${info.name}库存最多领 ${want} 条${cap > 0 ? `（硬顶 ${cap}）` : ""}…`);
+        } else {
+          if (est >= high) {
+            CLAIM_BG.endReason = "reached";
+            claimAutoSetMsg(`账号合计约 ${est} 条（行车${dMine}/泊车${pMine}${inflight > 0 ? `，在途${inflight}` : ""}），已到目标 ${high}，自动补领停止 ✓`, "ok");
+            break;
+          }
+          // gap 为距目标水位的保守缺口（已扣在途），末批按 gap 收窄，尽量贴住目标总量。
+          const gap = Math.max(0, Math.floor(high - est));
+          if (gap < 1) {
+            CLAIM_BG.endReason = "reached";
+            claimAutoSetMsg(`账号预估合计约 ${est} 条，已贴近目标 ${high}，自动补领停止 ✓`, "ok");
+            break;
+          }
+          want = Math.min(batch, room, gap);
+          claimAutoSetMsg(`合计 ${mine}${inflight > 0 ? `（在途${inflight}，预估${est}）` : ""} 低于目标 ${high}（还差约 ${gap} 条），按${info.name}库存补领，本轮最多 ${want} 条${cap > 0 ? `（硬顶 ${cap}）` : ""}…`);
+        }
         if (want < 1) {
           CLAIM_BG.endReason = "reached";
-          claimAutoSetMsg(`账号预估合计约 ${est} 条，已贴近目标 ${high}，自动补领停止 ✓`, "ok");
+          claimAutoSetMsg(`当前可领空间为 0，自动领取停止（合计约 ${est}，本次累计 ${accumulated}）`, "ok");
           break;
         }
-        claimAutoSetMsg(`合计 ${mine}${inflight > 0 ? `（在途${inflight}，预估${est}）` : ""} 低于目标 ${high}（还差约 ${gap} 条），按${info.name}库存补领，本轮最多 ${want} 条${cap > 0 ? `（硬顶 ${cap}）` : ""}…`);
 
         const total = await queryClaimTotal(token, type, scope);
         CLAIM_COUNTS[type] = total;
@@ -1348,7 +1408,10 @@
           $("claimCopyMsg").textContent = "";
         }
 
-        claimAutoSetMsg(`第 ${round} 轮领取 ${delta} 条，账号合计 ${mine}${inflight > 0 ? `+在途${inflight}` : ""}（预估 ${mine + inflight}/${high}${cap > 0 ? `，硬顶 ${cap}` : ""}），本次累计 ${accumulated}`, "ok");
+        const progressText = goal === "amount"
+          ? `第 ${round} 轮领取 ${delta} 条，本次累计 ${accumulated}/${amount}`
+          : `第 ${round} 轮领取 ${delta} 条，账号合计 ${mine}${inflight > 0 ? `+在途${inflight}` : ""}（预估 ${mine + inflight}/${high}${cap > 0 ? `，硬顶 ${cap}` : ""}），本次累计 ${accumulated}`;
+        claimAutoSetMsg(progressText, "ok");
 
         if (CLAIM_AUTO_STOP) { CLAIM_BG.endReason = "stopped"; break; }
         // 后端可能只扣除了提交数量的一部分：还有剩余就立即补领，不空等
@@ -1370,7 +1433,7 @@
       $("claimBtn").disabled = false;
       $("claimRefresh").disabled = false;
       setClaimControlsDisabled(false);
-      if (CLAIM_BG.isBgTab) bgReportDone(bgStatus, accumulated, planned || high, CLAIM_BG.snap.msg);
+      if (CLAIM_BG.isBgTab) bgReportDone(bgStatus, accumulated, goal === "amount" ? amount : (planned || high), CLAIM_BG.snap.msg);
     }
   }
 
@@ -1829,7 +1892,11 @@
         const tb = document.querySelector(`#claimTypeBox .claim-type[data-type="${cfg.type}"]`);
         if (tb) tb.click();
       }
-      if (cfg.high) $("guardHigh").value = String(cfg.high);
+      if (cfg.high) {
+        $("guardHigh").value = String(cfg.high);
+        const at0 = $("claimAutoTarget");
+        if (at0) at0.value = String(cfg.high);
+      }
       if (cfg.cap != null) $("guardCap").value = String(cfg.cap);
       if (isGuard) {
         if (cfg.batch) $("guardBatch").value = String(cfg.batch);
@@ -1838,6 +1905,16 @@
         try { switchPanel("panelMore"); showMoreView("guard"); } catch (e) {}
       } else if (cfg.count) {
         $("claimCount").value = String(cfg.count); syncClaimPresets();
+      }
+      // 自动领取口径：补到目标总量 / 按本次条数
+      if (cfg.goal === "amount" || cfg.goal === "target") {
+        const grb = document.querySelector(`input[name="claimAutoGoal"][value="${cfg.goal}"]`);
+        if (grb) grb.checked = true;
+        if (cfg.goal === "amount" && cfg.amount) {
+          const aa0 = $("claimAutoAmount");
+          if (aa0) aa0.value = String(cfg.amount);
+        }
+        try { syncAutoGoalUI(); } catch (e) {}
       }
     } catch (e) {}
     // 等启动流程回填 / 自动获取 TOKEN（最多约 15s），避免抢跑误报无 TOKEN
@@ -1896,6 +1973,37 @@
           } catch (e) {}
         });
       });
+    } catch (e) {}
+    // 自动领取：目标输入与守护水位双向同步；口径（目标总量 / 本次条数）与条数本地记忆
+    try {
+      const autoTarget = $("claimAutoTarget");
+      const guardHighEl = $("guardHigh");
+      if (autoTarget && guardHighEl) {
+        autoTarget.value = guardHighEl.value;
+        autoTarget.addEventListener("input", () => { guardHighEl.value = autoTarget.value; });
+        autoTarget.addEventListener("change", () => {
+          guardHighEl.dispatchEvent(new Event("change"));
+          saveAutoGoalPref();
+        });
+        guardHighEl.addEventListener("input", () => {
+          if (document.activeElement !== autoTarget) autoTarget.value = guardHighEl.value;
+        });
+      }
+      let goalPref = null;
+      try { goalPref = JSON.parse(localStorage.getItem(AUTO_GOAL_KEY) || "null"); } catch (e) {}
+      if (goalPref) {
+        if (goalPref.goal === "amount" || goalPref.goal === "target") {
+          const rb = document.querySelector(`input[name="claimAutoGoal"][value="${goalPref.goal}"]`);
+          if (rb) rb.checked = true;
+        }
+        if (goalPref.amount) { const aa = $("claimAutoAmount"); if (aa) aa.value = String(goalPref.amount); }
+      }
+      document.querySelectorAll("input[name='claimAutoGoal']").forEach(rb => {
+        rb.addEventListener("change", () => { syncAutoGoalUI(); saveAutoGoalPref(); });
+      });
+      const amountEl = $("claimAutoAmount");
+      if (amountEl) amountEl.addEventListener("change", saveAutoGoalPref);
+      syncAutoGoalUI();
     } catch (e) {}
     if (CLAIM_BG.isBgTab) {
       await bgBootTab();
