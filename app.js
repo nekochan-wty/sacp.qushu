@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.9.1圣诞特别版";
+  const VERSION = "2.9.2圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -27,6 +27,27 @@
       __pending.set(id, { resolve, reject, timer });
       window.postMessage({ __sacp: BRIDGE_CH, id, type, payload: payload || {} }, "*");
     });
+  }
+
+  // 直连网关：网关已对本站点放开跨域（CORS），优先 fetch，不依赖扩展后台转发。
+  // 仅当直连在网络层被拦（CORS/离线）时，才回退到扩展后台兜底。
+  async function directRequest(p) {
+    const method = String(p.method || "POST").toUpperCase();
+    const headers = { authorization: "Bearer " + p.token };
+    const opt = { method, headers };
+    if (method !== "GET") { headers["content-type"] = "application/json"; opt.body = JSON.stringify(p.body || {}); }
+    const res = await fetch(p.url, opt);
+    let json = null;
+    try { json = await res.json(); } catch { json = null; }
+    return { status: res.status, ok: res.ok, json };
+  }
+  async function callApi(p) {
+    try {
+      return await directRequest(p);
+    } catch (netErr) {
+      // 直连不通（跨域被拦 / 离线）→ 扩展后台兜底转发
+      return await extSend("sacp-api", p);
+    }
   }
 
   // ===================== 云配置 =====================
@@ -174,9 +195,10 @@
   }
 
   async function pullPage(token, p, statusList) {
-    const res = await extSend("sacp-api", {
+    const res = await callApi({
       url: CFG.api || DEFAULT_CONFIG.api,
       token,
+      method: "POST",
       body: { ...BASE_BODY, pageSize: CFG.pageSize || DEFAULT_CONFIG.pageSize, qualityStatusList: statusList, pageNo: p }
     });
     if (res.status === 401) throw new Error("401 TOKEN 过期，请点「自动获取 TOKEN」或重新粘贴 TOKEN");
@@ -192,7 +214,7 @@
 
   // 通用 SACP POST（池子查询 / 领取共用）
   async function sacpPost(token, url, body) {
-    const res = await extSend("sacp-api", { url, token, body: body || {} });
+    const res = await callApi({ url, token, method: "POST", body: body || {} });
     if (res.status === 401) throw new Error("401 TOKEN 过期，请点「自动获取 TOKEN」或重新粘贴 TOKEN");
     if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
     if (!res.ok) throw new Error("HTTP " + res.status);
@@ -203,9 +225,9 @@
     return j;
   }
 
-  // 通用 SACP GET（素材信息接口；经扩展后台转发，method=GET 不带请求体）
+  // 通用 SACP GET（素材信息接口；优先直连，直连不通再由扩展后台转发，method=GET 不带请求体）
   async function sacpGet(token, url) {
-    const res = await extSend("sacp-api", { url, token, method: "GET" });
+    const res = await callApi({ url, token, method: "GET" });
     if (res.status === 401) throw new Error("401 TOKEN 过期，请点「自动获取 TOKEN」或重新粘贴 TOKEN");
     if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
     if (!res.ok) throw new Error("HTTP " + res.status);
