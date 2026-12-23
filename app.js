@@ -558,24 +558,12 @@
       const nm = tokenOwner(r.token);
       const fromTxt = r.source === "已保存" ? "沿用已保存的" : `来自${r.source || "页面"}`;
       $("tokMsg").textContent = `已自动${userClicked ? "获取" : "更新"} TOKEN（${nm || "已识别"}，${fromTxt}）✓`;
-      refreshTokenQuota(r.token);
       renderPreview();
       return true;
     } catch (e) {
       if (userClicked) $("tokMsg").textContent = "自动获取失败：" + String((e && e.message) || e);
       return false;
     }
-  }
-
-  // 取到/更新 TOKEN 后，在 TOKEN 消息后追加本人行车+泊车「质检中」合计余量；查询失败不影响 TOKEN 状态
-  async function refreshTokenQuota(token) {
-    try {
-      const q = await queryMyTotalPair(token);
-      const el = $("tokMsg");
-      if (!el) return;
-      const base = el.textContent.replace(/；账号余量.*$/, "");
-      el.textContent = `${base}；账号余量 ${q.total}（行车 ${q.driving}/泊车 ${q.parking}）`;
-    } catch (e) { /* 余量查询失败保持原 TOKEN 消息，不打断流程 */ }
   }
 
   // ---------- 事件 ----------
