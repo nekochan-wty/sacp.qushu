@@ -2026,6 +2026,7 @@
     let savedTok = "";
     try { const r = await extSend("sacp-saved-token"); savedTok = (r && r.token) || ""; } catch (e) {}
     $("token").value = savedTok || DEFAULT_TOKEN;
-    // 启动只回填已保存 TOKEN，不主动扫标签 / 隐藏标签；库存等切到「数据领取」面板再查，加快弹窗打开
+    // 启动静默自动获取/更新 TOKEN；库存仍延后到切到「数据领取」面板再查
+    await autoGetToken(false);
   })();
 })();
