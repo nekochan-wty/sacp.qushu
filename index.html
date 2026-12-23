@@ -109,7 +109,7 @@
         <circle cx="15" cy="15.5" r="1.2" fill="#fff7ed"/>
         <circle cx="12" cy="17.5" r="1.1" fill="#fde047"/>
       </svg>
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.12.0圣诞特别版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.12.1圣诞特别版</span></h1>
     </div>
     <div class="hdr-right">
       <span id="weatherTip"><svg class="gift-svg" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="14" height="9" rx="1.5" fill="#c62828"/><rect x="1" y="5" width="16" height="3" rx="1" fill="#b91c1c"/><rect x="8" y="5" width="2" height="11" fill="#fde047"/><path d="M9 5C7.5 2.8 5.2 2.6 5.2 4.4 5.2 5.6 7.2 5.8 9 5zM9 5c1.5-2.2 3.8-2.4 3.8-.6C12.8 5.6 10.8 5.8 9 5z" fill="#fde047"/></svg> 天气寒冷，各位请注意保暖！</span>
@@ -247,8 +247,9 @@
       <label style="white-space:nowrap;font-size:13px">目标水位 <input id="guardHigh" type="number" min="1" step="1" value="300" style="width:72px"> 条</label>
       <label style="white-space:nowrap;font-size:13px">每批补 <input id="guardBatch" type="number" min="1" step="1" value="200" style="width:72px"> 条</label>
       <label style="white-space:nowrap;font-size:13px">检查间隔 <input id="guardInterval" type="number" min="10" step="10" value="60" style="width:64px"> 秒</label>
+      <label style="white-space:nowrap;font-size:13px">硬上限 <input id="guardCap" type="number" min="1" step="1" value="350" style="width:72px"> 条</label>
     </div>
-    <div class="hint" style="margin:4px 0 2px">某一类「质检中」余量 ≤（目标水位 − 每批数量）时，按上方领取范围从公共池补一批；两类独立判断，沿用「后台挂机」勾选，结束 / 异常会通知。</div>
+    <div class="hint" style="margin:4px 0 2px">某一类「质检中」余量 ≤（目标水位 − 每批数量）时才补领（默认即 ≤100 才领，299 不会领）；按上方领取范围从公共池取数，<b>补领后预估不超过硬上限（默认 350）</b>，上一批提交后台账尚未到账时不重复补。两类独立判断，沿用「后台挂机」勾选，结束 / 异常会通知。</div>
     <div class="row" style="margin-top:0;flex-wrap:wrap">
       <button id="claimGuardStart" class="primary" type="button">开启水位守护</button>
       <button id="claimGuardStop" type="button" disabled>停止守护</button>
