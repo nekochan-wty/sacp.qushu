@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.7.1225圣诞特别版";
+  const VERSION = "2.8.0圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -647,12 +647,60 @@
   let CLAIM_LAST_NAMES = [];
   let CLAIM_COUNT_BUSY = false;
   let CLAIM_AUTO_TIMER = null;
+  let CLAIM_AUTO_RUNNING = false;
+  let CLAIM_AUTO_STOP = false;
+  let CLAIM_AUTHORIZED = false;
   const CLAIM_AUTO_KEY = "sacp_claim_auto";
+  const CLAIM_AUTH_KEY = "sacp_claim_auto_auth";
+  const CLAIM_AUTH_HASH = "373534db2c0c7215987cd3ec2a76e6ff0e33661c6292786d19cd0693523f093a";
   function claimSetMsg(text, cls) {
     const el = $("claimMsg");
     if (!el) return;
     el.textContent = text || "";
     el.className = cls || "hint";
+  }
+  function claimAutoSetMsg(text, cls) {
+    const el = $("claimAutoMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = cls || "hint";
+  }
+  function claimAuthSetMsg(text, cls) {
+    const el = $("claimAuthMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = cls || "hint";
+  }
+  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+  async function sha256Text(text) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+  }
+  function syncClaimAuthUI() {
+    const start = $("claimAutoStart");
+    const stop = $("claimAutoStop");
+    if (start) start.disabled = !CLAIM_AUTHORIZED || CLAIM_AUTO_RUNNING;
+    if (stop) stop.disabled = !CLAIM_AUTO_RUNNING;
+  }
+  function setClaimControlsDisabled(disabled) {
+    ["claimCount", "claimTarget"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
+    document.querySelectorAll("#claimTypeBox .claim-type, #claimScopeBox input[name='claimScope'], #claimPresets .claim-preset")
+      .forEach(el => { el.disabled = disabled; });
+  }
+  async function unlockClaimAuto() {
+    const pass = ($("claimPassword").value || "").trim();
+    if (!pass) { claimAuthSetMsg("请先输入自动领取密码", "err"); return; }
+    const hash = await sha256Text(pass);
+    CLAIM_AUTHORIZED = hash === CLAIM_AUTH_HASH;
+    if (CLAIM_AUTHORIZED) {
+      try { localStorage.setItem(CLAIM_AUTH_KEY, "1"); } catch (e) {}
+      $("claimPassword").value = "";
+      claimAuthSetMsg("已解锁自动领取 ✓", "ok");
+    } else {
+      try { localStorage.removeItem(CLAIM_AUTH_KEY); } catch (e) {}
+      claimAuthSetMsg("密码错误，未解锁", "err");
+    }
+    syncClaimAuthUI();
   }
   function claimScopeVal() {
     const r = document.querySelector('#claimScopeBox input[name="claimScope"]:checked');
@@ -929,6 +977,85 @@
     }
   }
 
+  async function runAutoClaim() {
+    if (!CLAIM_AUTHORIZED) { claimAutoSetMsg("请先解锁自动领取", "err"); return; }
+    const token = getToken();
+    if (!token) { claimAutoSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
+    const n = parseInt($("claimCount").value, 10);
+    const target = parseInt($("claimTarget").value, 10);
+    if (!(n > 0)) { claimAutoSetMsg("单次领取数量必须是正整数", "err"); return; }
+    if (!(target > 0)) { claimAutoSetMsg("自动领取目标总数必须是正整数", "err"); return; }
+    if (target < n) { claimAutoSetMsg("目标总数不能小于单次领取数量", "err"); return; }
+
+    const type = CLAIM_TYPE, info = CLAIM_TYPES[type], scope = claimScopeVal();
+    CLAIM_AUTO_RUNNING = true;
+    CLAIM_AUTO_STOP = false;
+    CLAIM_LAST_NAMES = [];
+    syncClaimAuthUI();
+    $("claimBtn").disabled = true;
+    $("claimRefresh").disabled = true;
+    setClaimControlsDisabled(true);
+
+    let accumulated = 0;
+    let round = 0;
+    try {
+      while (!CLAIM_AUTO_STOP && accumulated < target) {
+        const remaining = target - accumulated;
+        const want = Math.min(n, remaining);
+        claimAutoSetMsg(`正在核对${info.name}库存…（已累计 ${accumulated}/${target}）`);
+
+        const total = await queryClaimTotal(token, type, scope);
+        CLAIM_COUNTS[type] = total;
+        renderClaimCounts();
+        $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
+        if (total <= 0) {
+          claimAutoSetMsg(`${info.name}当前没有可领取的数据，已停止`, "err");
+          break;
+        }
+
+        const effective = Math.min(want, total);
+        const r = await fetchClaimItems(token, type, scope, effective, total);
+        if (!r.items.length) {
+          claimAutoSetMsg(`本轮未凑到${info.name}可领取的数据，已停止`, "err");
+          break;
+        }
+        const names = r.items.map(x => x.name).filter(Boolean);
+        const res = await submitClaim(token, r.items.map(x => x.id));
+        accumulated += res.done;
+        round++;
+        CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(names);
+
+        if (names.length) {
+          $("claimCopyRow").hidden = false;
+          $("claimCopyNames").textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
+          $("claimCopyMsg").textContent = "";
+        }
+
+        let after = null;
+        try { after = await queryClaimTotal(token, type, scope); } catch (e) {}
+        if (after != null) { CLAIM_COUNTS[type] = after; renderClaimCounts(); }
+        claimAutoSetMsg(`第 ${round} 轮领取 ${res.done} 条，累计 ${accumulated}/${target}${after != null ? `，剩余 ${after}` : ""}`, "ok");
+
+        if (accumulated >= target) {
+          claimAutoSetMsg(`已达到目标 ${target} 条，自动停止 ✓`, "ok");
+          break;
+        }
+        if (CLAIM_AUTO_STOP) break;
+        await sleep(1500);
+      }
+      if (CLAIM_AUTO_STOP) claimAutoSetMsg(`已手动停止，本次累计领取 ${accumulated} 条`, "");
+    } catch (e) {
+      claimAutoSetMsg("自动领取失败：" + (e && e.message ? e.message : e), "err");
+    } finally {
+      CLAIM_AUTO_RUNNING = false;
+      CLAIM_AUTO_STOP = false;
+      syncClaimAuthUI();
+      $("claimBtn").disabled = false;
+      $("claimRefresh").disabled = false;
+      setClaimControlsDisabled(false);
+    }
+  }
+
   $("claimBtn").addEventListener("click", async () => {
     const token = getToken();
     if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
@@ -962,6 +1089,12 @@
     resetClaimConfirm();
     claimSetMsg("已取消", "");
   });
+  $("claimUnlock").addEventListener("click", unlockClaimAuto);
+  $("claimAutoStart").addEventListener("click", runAutoClaim);
+  $("claimAutoStop").addEventListener("click", () => {
+    CLAIM_AUTO_STOP = true;
+    claimAutoSetMsg("正在停止自动领取…", "");
+  });
   $("claimScopeBox").addEventListener("change", () => {
     resetClaimConfirm();
     CLAIM_COUNTS = { driving: null, parking: null };
@@ -981,6 +1114,8 @@
       syncClaimAuto();
     });
   }
+  try { CLAIM_AUTHORIZED = localStorage.getItem(CLAIM_AUTH_KEY) === "1"; } catch (e) {}
+  syncClaimAuthUI();
   syncClaimAuto();
   syncClaimPresets();
 
