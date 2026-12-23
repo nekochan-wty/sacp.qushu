@@ -99,7 +99,7 @@
         <circle cx="15" cy="15.5" r="1.2" fill="#fff7ed"/>
         <circle cx="12" cy="17.5" r="1.1" fill="#fde047"/>
       </svg>
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.8.1圣诞特别版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.8.2圣诞特别版</span></h1>
     </div>
     <div class="hdr-right">
       <span id="weatherTip"><svg class="gift-svg" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="14" height="9" rx="1.5" fill="#c62828"/><rect x="1" y="5" width="16" height="3" rx="1" fill="#b91c1c"/><rect x="8" y="5" width="2" height="11" fill="#fde047"/><path d="M9 5C7.5 2.8 5.2 2.6 5.2 4.4 5.2 5.6 7.2 5.8 9 5zM9 5c1.5-2.2 3.8-2.4 3.8-.6C12.8 5.6 10.8 5.8 9 5z" fill="#fde047"/></svg> 天气寒冷，各位请注意保暖！</span>
@@ -217,6 +217,7 @@
     <button id="claimBtn" class="primary" type="button">直接领取</button>
     <span id="claimMsg" class="hint"></span>
   </div>
+  <div id="claimAutoBox" hidden>
   <label for="claimTarget">自动领取目标总数（累计达到后停止；单次数量按上面填写）</label>
   <div class="row" style="margin-top:0">
     <input id="claimTarget" type="number" min="1" step="1" value="200" style="width:90px">
@@ -231,6 +232,8 @@
     <button id="claimAutoStop" type="button" disabled>停止</button>
     <span id="claimAutoMsg" class="hint"></span>
   </div>
+  </div>
+  <div id="claimAutoHint" class="hint" style="margin-top:4px">按 F8 打开自动领取</div>
   <div class="row" id="claimCopyRow" hidden>
     <button id="claimCopyNames" type="button">复制本次领取名称</button>
     <span id="claimCopyMsg" class="hint"></span>
