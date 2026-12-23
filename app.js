@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.5圣诞特别版";
+  const VERSION = "3.0.6圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1103,15 +1103,18 @@
     claimSetMsg("");
   });
 
-  $("claimCopyNames").addEventListener("click", async () => {
+  async function copyLastClaimNames(msgEl) {
     if (!CLAIM_LAST_NAMES.length) return;
     try {
       await copyText(CLAIM_LAST_NAMES.join("\r\n"));
-      $("claimCopyMsg").textContent = `已复制 ${CLAIM_LAST_NAMES.length} 个名称 ✓`;
+      if (msgEl) msgEl.textContent = `已复制 ${CLAIM_LAST_NAMES.length} 个名称 ✓`;
     } catch (e) {
-      $("claimCopyMsg").textContent = "复制失败：" + (e && e.message ? e.message : e);
+      if (msgEl) msgEl.textContent = "复制失败：" + (e && e.message ? e.message : e);
     }
-  });
+  }
+  $("claimCopyNames").addEventListener("click", () => copyLastClaimNames($("claimCopyMsg")));
+  const guardCopyNamesBtn = $("claimGuardCopyNames");
+  if (guardCopyNamesBtn) guardCopyNamesBtn.addEventListener("click", () => copyLastClaimNames($("claimGuardCopyMsg")));
 
   async function executeClaim(p) {
     const info = CLAIM_TYPES[p.type];
@@ -1524,9 +1527,14 @@
                 inflight += up.submitted;
                 if (up.names && up.names.length) {
                   CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(up.names);
-                  $("claimCopyRow").hidden = false;
-                  $("claimCopyNames").textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
-                  $("claimCopyMsg").textContent = "";
+                  const gRow = $("claimGuardCopyRow");
+                  if (gRow) {
+                    gRow.hidden = false;
+                    const gBtn = $("claimGuardCopyNames");
+                    if (gBtn) gBtn.textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
+                    const gMsg = $("claimGuardCopyMsg");
+                    if (gMsg) gMsg.textContent = "";
+                  }
                 }
                 await sleep(1500); // 等领取记录落库后复查合计水位
                 let afterTotal = null;
@@ -1798,6 +1806,8 @@
     }
     const bgCb0 = $("claimBgMode");
     if (bgCb0) { bgCb0.checked = true; bgCb0.disabled = true; }
+    const guardBgCb0 = $("guardBgMode");
+    if (guardBgCb0) { guardBgCb0.checked = true; guardBgCb0.disabled = true; }
     try { switchPanel("panelClaim"); } catch (e) {}
     let hello = null;
     try { hello = await bgRequest("sacp-claim-bg-hello", {}, 5000); } catch (e) {}
@@ -1807,6 +1817,7 @@
     if (!cfg || !valid) {
       claimAutoSetMsg("未找到有效的挂机任务配置（扩展可能已重载或任务已结束）；可在本页直接设置后开始。", "err");
       guardSetMsg("未找到有效的守护配置；可在本页直接设置后开启。", "err");
+      if (isGuard) { try { switchPanel("panelMore"); showMoreView("guard"); } catch (e) {} }
       return;
     }
     try {
@@ -1823,6 +1834,8 @@
       if (isGuard) {
         if (cfg.batch) $("guardBatch").value = String(cfg.batch);
         if (cfg.intervalSec) $("guardInterval").value = String(cfg.intervalSec);
+        // 守护运行窗直达「更多功能 → 自动水位」二级视图
+        try { switchPanel("panelMore"); showMoreView("guard"); } catch (e) {}
       } else if (cfg.count) {
         $("claimCount").value = String(cfg.count); syncClaimPresets();
       }
@@ -1835,9 +1848,15 @@
   }
   async function bgInit() {
     const bgCb = $("claimBgMode");
-    if (bgCb && !CLAIM_BG.isBgTab) {
-      bgCb.checked = bgPrefOn();
-      bgCb.addEventListener("change", () => bgSetPref(bgCb.checked));
+    const guardBgCb = $("guardBgMode");
+    const syncBgChecks = (v) => {
+      if (bgCb) bgCb.checked = v;
+      if (guardBgCb) guardBgCb.checked = v;
+    };
+    if (!CLAIM_BG.isBgTab) {
+      syncBgChecks(bgPrefOn());
+      if (bgCb) bgCb.addEventListener("change", () => { bgSetPref(bgCb.checked); if (guardBgCb) guardBgCb.checked = bgCb.checked; });
+      if (guardBgCb) guardBgCb.addEventListener("change", () => { bgSetPref(guardBgCb.checked); if (bgCb) bgCb.checked = guardBgCb.checked; });
     }
     // 水位守护参数记忆
     try {
@@ -2009,8 +2028,25 @@
     try { localStorage.setItem("sacp_active_panel", panelId); } catch (e) {}
     if (panelId === "panelClaim" && !CLAIM_COUNTS_LOADED) refreshClaimCounts(true);
   }
+  // 「更多功能」二级视图：menu=入口按钮，probe=无效数据筛选，guard=自动水位
+  function showMoreView(name) {
+    const menu = $("moreMenu"), probe = $("moreProbe"), guard = $("moreGuard");
+    if (!menu) return;
+    menu.hidden = name !== "menu";
+    if (probe) probe.hidden = name !== "probe";
+    if (guard) guard.hidden = name !== "guard";
+  }
+  document.querySelectorAll("[data-more]").forEach(btn => {
+    btn.addEventListener("click", () => showMoreView(btn.dataset.more));
+  });
+  document.querySelectorAll("[data-more-back]").forEach(btn => {
+    btn.addEventListener("click", () => showMoreView("menu"));
+  });
   document.querySelectorAll(".tab").forEach(btn => {
-    btn.addEventListener("click", () => switchPanel(btn.dataset.panel));
+    btn.addEventListener("click", () => {
+      switchPanel(btn.dataset.panel);
+      if (btn.dataset.panel === "panelMore") showMoreView("menu");
+    });
   });
   try {
     const savedPanel = localStorage.getItem("sacp_active_panel");
