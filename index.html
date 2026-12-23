@@ -140,7 +140,7 @@
         <circle cx="15" cy="15.5" r="1.2" fill="#fff7ed"/>
         <circle cx="12" cy="17.5" r="1.1" fill="#fde047"/>
       </svg>
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.3圣诞特别版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.4圣诞特别版</span></h1>
     </div>
     <div class="hdr-right">
       <span id="weatherTip"><svg class="gift-svg" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="14" height="9" rx="1.5" fill="#c62828"/><rect x="1" y="5" width="16" height="3" rx="1" fill="#b91c1c"/><rect x="8" y="5" width="2" height="11" fill="#fde047"/><path d="M9 5C7.5 2.8 5.2 2.6 5.2 4.4 5.2 5.6 7.2 5.8 9 5zM9 5c1.5-2.2 3.8-2.4 3.8-.6C12.8 5.6 10.8 5.8 9 5z" fill="#fde047"/></svg> 天气寒冷，各位请注意保暖！</span>
@@ -246,7 +246,7 @@
     <label><input type="radio" name="claimScope" value="0" checked>待质检（默认，qualityStatus=0）</label>
     <label><input type="radio" name="claimScope" value="045">全部可领（待质检 / 待复检等，0/4/5）</label>
   </div>
-  <label for="claimCount">领取数量（仅用于手动「直接领取」：按当前库存有多少领多少，并受账号合计硬上限裁剪；「自动补到上限」无需填数量，按账号余量自动补。从库存中间点向两侧选取，跨页自动凑够，每批最多 200 条提交）</label>
+  <label for="claimCount">领取数量（仅用于手动「直接领取」：按当前库存有多少领多少；账号合计达到目标水位时会拦截，可调高目标水位；硬上限默认 0 不封顶，填正数才裁剪。「自动补到上限」无需填数量，按账号余量自动补。从库存中间点向两侧选取，跨页自动凑够，每批最多 200 条提交）</label>
   <div class="row" style="margin-top:0">
     <div class="claim-presets" id="claimPresets">
       <button type="button" class="claim-preset" data-n="100">100 条</button>
@@ -269,7 +269,7 @@
     </label>
     <span id="claimAutoMsg" class="hint" style="flex:1;min-width:160px"></span>
   </div>
-  <div class="hint" style="margin:2px 0 0;font-size:12px;line-height:1.5">自动无需填数量：行车 + 泊车「质检中」合计低于目标（默认 300）才启动，按硬上限（默认 380）与在途量自动裁剪，补到目标或连续无货自停；沿用「后台挂机」勾选，关弹窗可继续。</div>
+  <div class="hint" style="margin:2px 0 0;font-size:12px;line-height:1.5">自动无需填数量：行车 + 泊车「质检中」合计低于目标（默认 300）才启动，按在途量防止重复提交（硬上限默认 0 不封顶，仅在填了正数时才裁剪），补到目标或连续无货自停；沿用「后台挂机」勾选，关弹窗可继续。</div>
   <div id="claimBgBanner" hidden style="margin-top:6px;padding:6px 10px;border-radius:8px;background:#fff4e5;color:#b06000;font-size:12px;line-height:1.5"></div>
   </div>
   <div id="claimGuardBox" style="margin-top:8px;padding:8px 10px;border:1px dashed #d6a05b;border-radius:10px;background:rgba(255,247,237,.7)">
@@ -278,9 +278,9 @@
       <label style="white-space:nowrap;font-size:13px">目标水位 <input id="guardHigh" type="number" min="1" step="1" value="300" style="width:72px"> 条</label>
       <label style="white-space:nowrap;font-size:13px">每批补 <input id="guardBatch" type="number" min="1" step="1" value="200" style="width:72px"> 条</label>
       <label style="white-space:nowrap;font-size:13px">检查间隔 <input id="guardInterval" type="number" min="10" step="10" value="60" style="width:64px"> 秒</label>
-      <label style="white-space:nowrap;font-size:13px">硬上限 <input id="guardCap" type="number" min="1" step="1" value="380" style="width:72px"> 条</label>
+      <label style="white-space:nowrap;font-size:13px">硬上限 <input id="guardCap" type="number" min="0" step="1" value="0" style="width:72px"> 条（0=不限）</label>
     </div>
-    <div class="hint" style="margin:4px 0 2px">行车与泊车「质检中」<b>合计</b> ≤（目标水位 − 每批数量）时守护才补领（默认合计 ≤100 才领）；按上方<b>选中的车型</b>与范围取数，补领后预估总量不超过硬上限（默认 380，350–380 为台账延迟缓冲带），上一批未到账时不重复补。上方<b>手动 / 自动领取共用这两个阈值</b>：合计已达目标（默认 300）时手动也会拦截，不足时按硬顶与在途量裁剪。沿用「后台挂机」勾选，结束 / 异常会通知。</div>
+    <div class="hint" style="margin:4px 0 2px">行车与泊车「质检中」<b>合计</b> ≤（目标水位 − 每批数量）时守护才补领（默认合计 ≤100 才领）；按上方<b>选中的车型</b>与范围取数，上一批未到账时按在途量不重复补。硬上限默认 <b>0 = 不限制总量</b>，如需封顶可填正数（建议预留台账延迟缓冲）。上方<b>手动 / 自动共用目标水位</b>：合计已达目标（默认 300）时手动也会拦截，不足时按在途量防重；仅当硬上限为正数时才按硬顶裁剪。沿用「后台挂机」勾选，结束 / 异常会通知。</div>
     <div class="row" style="margin-top:0;flex-wrap:wrap">
       <button id="claimGuardStart" class="primary" type="button">开启水位守护</button>
       <button id="claimGuardStop" type="button" disabled>停止守护</button>
@@ -319,9 +319,9 @@
   </section>
 
   <script>
-  // 脚本缓存版本号跟随页面版本：3.0.1 → v=301，3.0.2 → v=302；首次下载后第二次本地命中，改脚本发版时同步 bump
+  // 脚本缓存版本号跟随页面版本：3.0.3 → v=303，3.0.4 → v=304；首次下载后第二次本地命中，改脚本发版时同步 bump
   (function () {
-    var v = "303";
+    var v = "304";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
