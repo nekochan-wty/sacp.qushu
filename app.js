@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.10圣诞特别版";
+  const VERSION = "3.0.11圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1206,6 +1206,8 @@
     const t = $("claimAutoTarget"), a = $("claimAutoAmount");
     if (t) t.disabled = goal !== "target";
     if (a) a.disabled = goal !== "amount";
+    const startBtn = $("claimAutoStart");
+    if (startBtn) startBtn.textContent = goal === "amount" ? "开始按条数领取" : "开始补到目标";
   }
   function saveAutoGoalPref() {
     try {
