@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.8圣诞特别版";
+  const VERSION = "3.0.9圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1293,7 +1293,8 @@
     let inflight = 0;   // 已提交但本人合计台账尚未反映的“在途”数量，防止到账延迟时重复领
     let lastMine = null;
     let planned = null; // 预计补领空间，仅用于进度分母 / 通知展示
-    const MAX_STALE = 5; // 连续无效轮次上限：库存为0/没凑到/提交未扣库存，达到后自动停止
+    // v3.0.9：按用户要求取消“连续 N 轮无货自动停止”，无货/未扣库存时持续等待重试，
+    // 直到领够目标、触发硬顶、接口失败或用户手动停止；stale 仅用于显示连续等待轮数。
     // 快速累计口径（未设正数硬顶时）：启动只查一次当前合计作为基数，之后按每批实际到账
     // delta 累加凑缺口，循环中不再每轮查账号余量；末批按剩余收窄，台账延迟也不易超领。
     // 显式设置正数硬上限 cap 时，保留每轮实时余量 + 在途修正的保守路径。
@@ -1412,8 +1413,7 @@
         $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
         if (total <= 0) {
           stale++;
-          if (stale >= MAX_STALE) { CLAIM_BG.endReason = "stale"; claimAutoSetMsg(`连续 ${MAX_STALE} 轮${info.name}无可领取数据（可能已被他人领走或库存未刷新），已自动停止（${progressCtx}）`, "err"); break; }
-          claimAutoSetMsg(`${info.name}当前没有可领取的数据，0.5 秒后自动重试…（${stale}/${MAX_STALE}，${progressCtx}）`);
+          claimAutoSetMsg(`${info.name}暂无可领取数据，0.5 秒后继续等待重试（第 ${stale} 轮，${progressCtx}）；不会自动停止，可点「停止」结束。`);
           await sleep(500);
           continue;
         }
@@ -1422,8 +1422,7 @@
         const r = await fetchClaimItems(token, type, scope, effective, total);
         if (!r.items.length) {
           stale++;
-          if (stale >= MAX_STALE) { CLAIM_BG.endReason = "stale"; claimAutoSetMsg(`连续 ${MAX_STALE} 轮未凑到${info.name}可领取数据，已自动停止（累计 ${accumulated}）`, "err"); break; }
-          claimAutoSetMsg(`本轮未凑到${info.name}可领取的数据，0.5 秒后自动重试…（${stale}/${MAX_STALE}，累计 ${accumulated}）`);
+          claimAutoSetMsg(`本轮未凑到${info.name}可领取数据，0.5 秒后继续重试（第 ${stale} 轮，累计 ${accumulated}）；不会自动停止，可手动结束。`);
           await sleep(500);
           continue;
         }
@@ -1438,8 +1437,7 @@
         }
         if (delta <= 0) {
           stale++;
-          if (stale >= MAX_STALE) { CLAIM_BG.endReason = "stale"; claimAutoSetMsg(`连续 ${MAX_STALE} 轮提交后库存未扣除（数据可能已被他人领走），已自动停止`, "err"); break; }
-          claimAutoSetMsg(`本轮提交后库存未扣除，0.5 秒后自动重试…（${stale}/${MAX_STALE}，累计 ${accumulated}）`);
+          claimAutoSetMsg(`本轮提交后库存暂未扣除（后端延迟或数据被抢），0.5 秒后继续重试（第 ${stale} 轮，累计 ${accumulated}）；不会自动停止，可手动结束。`);
           await sleep(500);
           continue;
         }
