@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.2圣诞特别版";
+  const VERSION = "3.0.3圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -827,6 +827,32 @@
     return Promise.race([extSend(type, payload), timeout]).finally(() => clearTimeout(timer));
   }
   function bgSync(patch) { Object.assign(CLAIM_BG.snap, patch || {}); }
+
+  // 运行小窗顶部累计条：直接读本页实时 snap（执行页自身更新，不依赖弹窗轮询）
+  function renderClaimRunStat() {
+    const el = $("claimRunStat");
+    if (!el) return;
+    const s = CLAIM_BG.snap || {};
+    const acc = Number(s.accumulated) || 0;
+    const tg = Number(s.target) || 0;
+    const rd = Number(s.round) || 0;
+    const isGuard = CLAIM_BG.mode === "guard" || s.mode === "guard";
+    const ended = !!CLAIM_BG.endReason;
+    if (ended) {
+      el.className = "end";
+      el.textContent = (isGuard ? "水位守护已结束 · 累计补领 " : "自动领取已结束 · 累计领取 ") + acc + " 条";
+      return;
+    }
+    if (s.status === "starting") {
+      el.className = "start";
+      el.textContent = "正在启动运行…";
+      return;
+    }
+    el.className = "run";
+    el.textContent = isGuard
+      ? `水位守护运行中 · 第 ${rd || 0} 轮 · 累计补领 ${acc} 条`
+      : `自动领取运行中 · 第 ${rd || 0} 轮 · 累计领取 ${acc}${tg ? ` / 目标 ${tg}` : ""} 条`;
+  }
 
   function claimSetMsg(text, cls) {
     const el = $("claimMsg");
@@ -1706,6 +1732,8 @@
     if (active) {
       try { sessionStorage.setItem("sacp_bg_watching", "1"); } catch (e) {}
       bgSetLocalRunning(true);
+      // 重开弹窗后 pollTimer 已丢失，这里确保续上 2s 轮询（已在轮询则不重复建）
+      if (!CLAIM_BG.pollTimer) CLAIM_BG.pollTimer = setInterval(bgRefreshMirror, 2000);
       const acc = Number(st.accumulated) || 0, tg = Number(st.target) || 0;
       const isGuard = st.mode === "guard";
       const setM = isGuard ? guardSetMsg : claimAutoSetMsg;
@@ -1747,6 +1775,10 @@
   }
   // 后台执行标签（?claimbg=1）：显示提示、向扩展领取配置并自动开跑
   async function bgBootTab() {
+    // 小窗精简运行布局 + 累计条定时刷新
+    document.body.classList.add("claim-run");
+    renderClaimRunStat();
+    setInterval(renderClaimRunStat, 800);
     const banner = $("claimBgBanner");
     if (banner) {
       banner.hidden = false;
@@ -1822,8 +1854,9 @@
       await bgBootTab();
       return;
     }
-    // 弹窗打开时不再主动向扩展后台查询挂机状态（避免打开时桥接等待拖慢）；
-    // 后台任务仍在后台标签运行，重开弹窗不自动接上进度镜像。
+    // 弹窗重开时静默恢复一次后台任务镜像：不 await、不阻塞首屏与 TOKEN 扫描，
+    // 查询失败/旧壳/无任务都静默；运行中由 bgRefreshMirror 自动续上 2s 轮询。
+    try { Promise.resolve(bgRefreshMirror()).catch(() => {}); } catch (e) {}
   }
   syncClaimAuthUI();
   syncClaimAuto();
