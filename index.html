@@ -74,6 +74,19 @@
   body.claim-run #claimAutoMsg,
   body.claim-run #claimGuardMsg { display: block; flex: 1 1 100%; width: 100%; min-width: 0; margin-top: 4px; font-size: 12.5px; font-weight: 600; white-space: normal; line-height: 1.5; }
   body.claim-run #claimGuardBox { margin-top: 6px; padding: 8px 10px; }
+  /* ===== 更多功能：按钮级入口 + 二级功能区 ===== */
+  .more-menu { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+  .more-entry { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; padding: 12px 14px; border: 1px solid #d9e7dd; border-radius: 12px; background: rgba(255,255,255,.9); text-align: left; cursor: pointer; }
+  .more-entry b { font-size: 14px; color: #177245; }
+  .more-entry span { font-size: 12px; color: #8a8f99; line-height: 1.5; }
+  .more-entry:hover { border-color: #177245; background: #f0f8f2; }
+  .more-back { padding: 4px 10px; font-size: 12px; margin-bottom: 8px; }
+  #moreGuard #claimGuardBox { margin-top: 0; }
+  body.claim-run #claimRunStat { display: block; }
+  body.claim-run .more-back,
+  body.claim-run #moreMenu,
+  body.claim-run #moreProbe,
+  body.claim-run .guard-bg-label { display: none !important; }
   button.primary { background: linear-gradient(135deg, #c62828, #a51f18); color: #fff; box-shadow: 0 3px 10px rgba(198,40,40,.25); }
   .row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
   .hint { color: #8a8f99; font-size: 12px; }
@@ -140,7 +153,7 @@
         <circle cx="15" cy="15.5" r="1.2" fill="#fff7ed"/>
         <circle cx="12" cy="17.5" r="1.1" fill="#fde047"/>
       </svg>
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.5圣诞特别版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.6圣诞特别版</span></h1>
     </div>
     <div class="hdr-right">
       <span id="weatherTip"><svg class="gift-svg" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="14" height="9" rx="1.5" fill="#c62828"/><rect x="1" y="5" width="16" height="3" rx="1" fill="#b91c1c"/><rect x="8" y="5" width="2" height="11" fill="#fde047"/><path d="M9 5C7.5 2.8 5.2 2.6 5.2 4.4 5.2 5.6 7.2 5.8 9 5zM9 5c1.5-2.2 3.8-2.4 3.8-.6C12.8 5.6 10.8 5.8 9 5z" fill="#fde047"/></svg> 天气寒冷，各位请注意保暖！</span>
@@ -153,6 +166,7 @@
     <button type="button" class="tab" data-panel="panelClaim">数据领取</button>
     <button type="button" class="tab" data-panel="panelMore">更多功能</button>
   </div>
+  <div id="claimRunStat" class="start">正在启动运行…</div>
   <div id="noticeModal" hidden>
     <div class="notice-box">
       <h2><svg class="notice-tree" viewBox="0 0 24 28" aria-hidden="true"><path d="M12 1l3 5H9z" fill="#fde047"/><path d="M12 4L4 14h16z" fill="#166534"/><path d="M12 9L2 20h20z" fill="#15803d"/><rect x="10" y="20" width="4" height="5" fill="#78350f"/></svg>更新日志</h2>
@@ -262,7 +276,6 @@
     <span id="claimMsg" class="hint"></span>
   </div>
   <div id="claimAutoBox">
-  <div id="claimRunStat" class="start">正在启动运行…</div>
   <div class="row" style="margin-top:2px;flex-wrap:wrap;gap:8px 10px">
     <label for="claimBgMode" style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer;font-size:13px;color:#b91c1c;font-weight:600">
       <input id="claimBgMode" type="checkbox" style="margin:0;width:auto"> 后台挂机（关弹窗继续）
@@ -271,21 +284,6 @@
   </div>
   <div class="hint" style="margin:2px 0 0;font-size:12px;line-height:1.5">自动无需填数量：行车 + 泊车「质检中」合计低于目标（默认 300）才启动，按在途量防止重复提交；最后一批按距目标的缺口收窄，尽量贴住目标总量、不整批超领（硬上限默认 0 不封顶，仅在填正数时额外裁剪），补到目标或连续无货自停；沿用「后台挂机」勾选，关弹窗可继续。</div>
   <div id="claimBgBanner" hidden style="margin-top:6px;padding:6px 10px;border-radius:8px;background:#fff4e5;color:#b06000;font-size:12px;line-height:1.5"></div>
-  </div>
-  <div id="claimGuardBox" style="margin-top:8px;padding:8px 10px;border:1px dashed #d6a05b;border-radius:10px;background:rgba(255,247,237,.7)">
-    <label style="font-weight:600;color:#b45309">水位守护（行车 + 泊车总量监控，低于阈值自动补领）</label>
-    <div class="row" style="margin-top:4px;flex-wrap:wrap;gap:8px 12px">
-      <label style="white-space:nowrap;font-size:13px">目标水位 <input id="guardHigh" type="number" min="1" step="1" value="300" style="width:72px"> 条</label>
-      <label style="white-space:nowrap;font-size:13px">每批补 <input id="guardBatch" type="number" min="1" step="1" value="200" style="width:72px"> 条</label>
-      <label style="white-space:nowrap;font-size:13px">检查间隔 <input id="guardInterval" type="number" min="10" step="10" value="60" style="width:64px"> 秒</label>
-      <label style="white-space:nowrap;font-size:13px">硬上限 <input id="guardCap" type="number" min="0" step="1" value="0" style="width:72px"> 条（0=不限）</label>
-    </div>
-    <div class="hint" style="margin:4px 0 2px">行车与泊车「质检中」<b>合计</b> ≤（目标水位 − 每批数量）时守护才补领（默认合计 ≤100 才领）；按上方<b>选中的车型</b>与范围取数，上一批未到账时按在途量不重复补。硬上限默认 <b>0 = 不限制总量</b>，如需封顶可填正数（建议预留台账延迟缓冲）。上方<b>手动 / 自动共用目标水位</b>：合计已达目标（默认 300）时手动也会拦截，不足时按在途量防重；仅当硬上限为正数时才按硬顶裁剪。沿用「后台挂机」勾选，结束 / 异常会通知。</div>
-    <div class="row" style="margin-top:0;flex-wrap:wrap">
-      <button id="claimGuardStart" class="primary" type="button">开启水位守护</button>
-      <button id="claimGuardStop" type="button" disabled>停止守护</button>
-      <span id="claimGuardMsg" class="hint" style="flex:1;min-width:160px"></span>
-    </div>
   </div>
   <div class="row" id="claimCopyRow" hidden>
     <button id="claimCopyNames" type="button">复制本次领取名称</button>
@@ -301,27 +299,70 @@
   </section>
 
   <section id="panelMore" class="panel" hidden>
-  <div class="sec">无素材数据排查（仅质检中）</div>
-  <div class="hint" style="margin:4px 0">核对质检中数据的照片 / 点云 / 视频是否已挂载；素材为空的会列出来，可复制名称或导出 CSV。查询失败的记录单独计数，不计入无素材。</div>
-  <div class="row" style="margin-top:6px">
-    <button id="probeBtn" class="primary" type="button">开始排查</button>
-    <span id="probeMsg" class="hint"></span>
-  </div>
-  <div id="probeSummary" class="pad" style="margin-top:6px"></div>
-  <div id="probeResult" hidden>
-    <div class="row" style="margin-top:6px">
-      <button id="probeCopyNames" type="button">复制名称</button>
-      <button id="probeExportCsv" type="button">导出 CSV</button>
-      <span id="probeCopyMsg" class="hint"></span>
+  <div id="moreMenu">
+    <div class="sec">更多功能</div>
+    <div class="more-menu">
+      <button type="button" class="more-entry" data-more="probe">
+        <b>无效数据筛选</b>
+        <span>排查质检中数据是否缺少照片 / 点云 / 视频，可复制名称或导出 CSV</span>
+      </button>
+      <button type="button" class="more-entry" data-more="guard">
+        <b>自动水位</b>
+        <span>行车 + 泊车总量监控，低于阈值按批自动补领，支持后台挂机小窗</span>
+      </button>
     </div>
-    <div id="probeTable" class="pad"></div>
+  </div>
+
+  <div id="moreProbe" hidden>
+    <button type="button" class="more-back" data-more-back>← 返回更多功能</button>
+    <div class="sec">无效数据筛选（仅质检中）</div>
+    <div class="hint" style="margin:4px 0">核对质检中数据的照片 / 点云 / 视频是否已挂载；素材为空的会列出来，可复制名称或导出 CSV。查询失败的记录单独计数，不计入无效数据。</div>
+    <div class="row" style="margin-top:6px">
+      <button id="probeBtn" class="primary" type="button">开始排查</button>
+      <span id="probeMsg" class="hint"></span>
+    </div>
+    <div id="probeSummary" class="pad" style="margin-top:6px"></div>
+    <div id="probeResult" hidden>
+      <div class="row" style="margin-top:6px">
+        <button id="probeCopyNames" type="button">复制名称</button>
+        <button id="probeExportCsv" type="button">导出 CSV</button>
+        <span id="probeCopyMsg" class="hint"></span>
+      </div>
+      <div id="probeTable" class="pad"></div>
+    </div>
+  </div>
+
+  <div id="moreGuard" hidden>
+    <button type="button" class="more-back" data-more-back>← 返回更多功能</button>
+    <div id="claimGuardBox" style="margin-top:8px;padding:8px 10px;border:1px dashed #d6a05b;border-radius:10px;background:rgba(255,247,237,.7)">
+      <label style="font-weight:600;color:#b45309">自动水位 · 水位守护（行车 + 泊车总量监控，低于阈值自动补领）</label>
+      <div class="row" style="margin-top:4px;flex-wrap:wrap;gap:8px 12px">
+        <label style="white-space:nowrap;font-size:13px">目标水位 <input id="guardHigh" type="number" min="1" step="1" value="300" style="width:72px"> 条</label>
+        <label style="white-space:nowrap;font-size:13px">每批补 <input id="guardBatch" type="number" min="1" step="1" value="200" style="width:72px"> 条</label>
+        <label style="white-space:nowrap;font-size:13px">检查间隔 <input id="guardInterval" type="number" min="10" step="10" value="60" style="width:64px"> 秒</label>
+        <label style="white-space:nowrap;font-size:13px">硬上限 <input id="guardCap" type="number" min="0" step="1" value="0" style="width:72px"> 条（0=不限）</label>
+      </div>
+      <div class="hint" style="margin:4px 0 2px">行车与泊车「质检中」<b>合计</b> ≤（目标水位 − 每批数量）时守护才补领（默认合计 ≤100 才领）；按选中的车型与范围取数，上一批未到账时按在途量不重复补。硬上限默认 <b>0 = 不限制总量</b>，如需封顶可填正数。合计达到目标水位时手动领取也会拦截；仅当硬上限为正数时才按硬顶裁剪。结束 / 异常会通知。</div>
+      <div class="row" style="margin-top:0;flex-wrap:wrap">
+        <button id="claimGuardStart" class="primary" type="button">开启水位守护</button>
+        <button id="claimGuardStop" type="button" disabled>停止守护</button>
+        <span id="claimGuardMsg" class="hint" style="flex:1;min-width:160px"></span>
+      </div>
+      <label class="guard-bg-label" style="display:inline-flex;align-items:center;gap:4px;margin-top:6px;white-space:nowrap;cursor:pointer;font-size:13px;color:#b91c1c;font-weight:600">
+        <input id="guardBgMode" type="checkbox" style="margin:0;width:auto"> 后台挂机（关弹窗继续，弹出可最小化运行窗）
+      </label>
+      <div class="row" id="claimGuardCopyRow" hidden style="margin-top:6px">
+        <button id="claimGuardCopyNames" type="button">复制本次领取名称</button>
+        <span id="claimGuardCopyMsg" class="hint"></span>
+      </div>
+    </div>
   </div>
   </section>
 
   <script>
-  // 脚本缓存版本号跟随页面版本：3.0.4 → v=304，3.0.5 → v=305；首次下载后第二次本地命中，改脚本发版时同步 bump
+  // 脚本缓存版本号跟随页面版本：3.0.5 → v=305，3.0.6 → v=306；首次下载后第二次本地命中，改脚本发版时同步 bump
   (function () {
-    var v = "305";
+    var v = "306";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
