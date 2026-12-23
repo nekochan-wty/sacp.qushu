@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.8.5圣诞特别版";
+  const VERSION = "2.9.0圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -27,6 +27,23 @@
       __pending.set(id, { resolve, reject, timer });
       window.postMessage({ __sacp: BRIDGE_CH, id, type, payload: payload || {} }, "*");
     });
+  }
+
+  // 直连网关：浏览器实测 github.io → sacp.seres.cn 跨域已放行，优先 fetch；
+  // 仅当直连在网络层被拦（离线/跨域被拦）时，才回退到扩展后台兜底转发。
+  async function directRequest(p) {
+    const method = String(p.method || "POST").toUpperCase();
+    const headers = { authorization: "Bearer " + p.token };
+    const opt = { method, headers };
+    if (method !== "GET") { headers["content-type"] = "application/json"; opt.body = JSON.stringify(p.body || {}); }
+    const res = await fetch(p.url, opt);
+    let json = null;
+    try { json = await res.json(); } catch { json = null; }
+    return { status: res.status, ok: res.ok, json };
+  }
+  async function callApi(p) {
+    try { return await directRequest(p); }
+    catch (netErr) { return await extSend("sacp-api", p); }
   }
 
   // ===================== 云配置 =====================
@@ -174,9 +191,9 @@
   }
 
   async function pullPage(token, p, statusList) {
-    const res = await extSend("sacp-api", {
+    const res = await callApi({
       url: CFG.api || DEFAULT_CONFIG.api,
-      token,
+      token, method: "POST",
       body: { ...BASE_BODY, pageSize: CFG.pageSize || DEFAULT_CONFIG.pageSize, qualityStatusList: statusList, pageNo: p }
     });
     if (res.status === 401) throw new Error("401 TOKEN 过期，请点「自动获取 TOKEN」或重新粘贴 TOKEN");
@@ -192,7 +209,7 @@
 
   // 通用 SACP POST（池子查询 / 领取共用）
   async function sacpPost(token, url, body) {
-    const res = await extSend("sacp-api", { url, token, body: body || {} });
+    const res = await callApi({ url, token, method: "POST", body: body || {} });
     if (res.status === 401) throw new Error("401 TOKEN 过期，请点「自动获取 TOKEN」或重新粘贴 TOKEN");
     if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
     if (!res.ok) throw new Error("HTTP " + res.status);
@@ -202,6 +219,126 @@
     }
     return j;
   }
+
+  // 通用 SACP GET（素材信息接口；info 只支持 GET，不带请求体）
+  async function sacpGet(token, url) {
+    const res = await callApi({ url, token, method: "GET" });
+    if (res.status === 401) throw new Error("401 TOKEN 过期，请点「自动获取 TOKEN」或重新粘贴 TOKEN");
+    if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const j = res.json || {};
+    if (j.code != null && Number(j.code) !== 0 && Number(j.code) !== 200) {
+      throw new Error(j.msg || ("接口返回异常: " + j.code));
+    }
+    return j.data || {};
+  }
+
+  // ---------- 更多功能：无素材数据排查（仅质检中） ----------
+  let PROBE_BAD = [], PROBE_ERRS = [];
+  function probeVectorUrl(x) {
+    const sp = /DRIVING/i.test(x.taskTypeCode || "") ? "OCC_DRIVING_PRELABEL_TRAIN_1.0.0" : "OCC_PRELABEL_TRAIN_1.0.0";
+    return `https://sacp.seres.cn/gateway/sacp-vector-server/data/info/${x.datasetId}?sourceType=Train&specVersionCode=${sp}`;
+  }
+  function probeSetMsg(text, cls) { const el = $("probeMsg"); if (!el) return; el.textContent = text || ""; el.className = cls || "hint"; }
+  function probeCopyMsg(text, cls) { const el = $("probeCopyMsg"); if (!el) return; el.textContent = text || ""; el.className = cls || "hint"; }
+  function probeCell(v) { const s = String(v == null ? "" : v); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }
+
+  function renderProbeResult(totalN, bad, errs) {
+    errs = errs || [];
+    let html = `<div>共核对 <b>${totalN}</b> 条质检中数据，其中素材为空 <b>${bad.length}</b> 条。</div>`;
+    if (errs.length) html += `<div style="color:#b06000;margin-top:2px">另有 <b>${errs.length}</b> 条查询异常（未计入无素材）；请确认 TOKEN 有效后重试。</div>`;
+    $("probeSummary").innerHTML = html;
+    const box = $("probeTable");
+    if (!bad.length) { $("probeResult").hidden = true; if (box) box.innerHTML = ""; return; }
+    const rows = bad.map(x => `<tr>
+      <td>${esc(x.datasetName || "")}</td>
+      <td>${esc(x.taskTypeName || "")}</td>
+      <td><a href="${linkOf(x)}" target="_blank" rel="noopener">打开</a></td>
+    </tr>`).join("");
+    if (box) box.innerHTML = `<table class="st"><tr><th>数据集名称</th><th>任务类型</th><th>任务链接</th></tr>${rows}</table>`;
+    $("probeResult").hidden = false;
+  }
+
+  async function runProbe() {
+    const token = getToken();
+    if (!token) { probeSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
+    const btn = $("probeBtn");
+    btn.disabled = true;
+    $("probeResult").hidden = true;
+    $("probeSummary").textContent = "";
+    probeCopyMsg("");
+    try {
+      // 1) 拉取质检中（服务端过滤 qualityStatus=1），按页翻全量
+      const rows = [];
+      let pageNo = 1, total = null;
+      const pageSize = CFG.pageSize || DEFAULT_CONFIG.pageSize;
+      while (true) {
+        const d = await pullPage(token, pageNo, [1]);
+        total = d.total != null ? d.total : total;
+        const lst = d.list || [];
+        rows.push(...lst);
+        probeSetMsg(`拉取质检中… ${rows.length}${total != null ? " / " + total : ""}`);
+        if (lst.length < pageSize || (total != null && rows.length >= total)) break;
+        pageNo++;
+      }
+      // 2) 并发 4 核对素材映射：rebuildAssets 条目数 >0 正常，=0 确认空，查询失败单独计数
+      const bad = [], errs = [];
+      let done = 0, idx = 0;
+      const totalN = rows.length;
+      const CONC = 4;
+      async function worker() {
+        while (idx < rows.length) {
+          const x = rows[idx++];
+          let rb = 0;
+          try {
+            const d = await sacpGet(token, probeVectorUrl(x));
+            rb = d.rebuildAssets ? Object.keys(d.rebuildAssets).length : 0;
+          } catch (e) { rb = -1; }
+          if (rb === 0) bad.push(x);
+          else if (rb === -1) errs.push(x);
+          done++;
+          if (done % 20 === 0 || done === totalN) probeSetMsg(`正在核对素材… ${done} / ${totalN}`);
+        }
+      }
+      await Promise.all(Array.from({ length: CONC }, worker));
+      PROBE_BAD = bad; PROBE_ERRS = errs;
+      renderProbeResult(totalN, bad, errs);
+      if (errs.length) probeSetMsg(`排查完成：${bad.length} 条素材为空，${errs.length} 条查询异常。`, "err");
+      else probeSetMsg(bad.length ? `排查完成：${bad.length} 条素材为空。` : "排查完成：质检中数据素材均正常。", "ok");
+    } catch (e) {
+      probeSetMsg("排查失败：" + (e && e.message ? e.message : e), "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function probeExportCsv() {
+    if (!PROBE_BAD.length) { probeCopyMsg("没有可导出的记录", "hint"); return; }
+    const head = ["数据集名称", "任务类型", "任务链接"];
+    const lines = [head.map(probeCell).join(",")];
+    for (const x of PROBE_BAD) lines.push([x.datasetName || "", x.taskTypeName || "", linkOf(x)].map(probeCell).join(","));
+    const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "sacp_无素材清单.csv";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    probeCopyMsg("已导出 CSV", "ok");
+  }
+
+  async function probeCopyNames() {
+    const names = PROBE_BAD.map(x => x.datasetName || "");
+    try {
+      await navigator.clipboard.writeText(names.join("\n"));
+      probeCopyMsg(`已复制 ${names.length} 条名称`, "ok");
+    } catch (e) {
+      probeCopyMsg("复制失败：" + (e && e.message ? e.message : e), "err");
+    }
+  }
+
+  $("probeBtn").addEventListener("click", runProbe);
+  $("probeExportCsv").addEventListener("click", probeExportCsv);
+  $("probeCopyNames").addEventListener("click", probeCopyNames);
 
   // 拉取分页。接口列表是 updateTime 倒序（实测 6321/6321 有序），
 // 传了 stopBefore（某天 00:00 的毫秒时间戳）时，翻到某页最后一条 updateTime < stopBefore 就早停：
@@ -1283,7 +1420,7 @@
 
   function switchPanel(panelId) {
     document.querySelectorAll(".tab").forEach(btn => btn.classList.toggle("active", btn.dataset.panel === panelId));
-    ["panelQuality", "panelClaim"].forEach(id => {
+    ["panelQuality", "panelClaim", "panelMore"].forEach(id => {
       const el = $(id);
       if (el) el.hidden = id !== panelId;
     });
