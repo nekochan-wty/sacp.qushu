@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.12.2圣诞特别版";
+  const VERSION = "2.12.3圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -850,7 +850,7 @@
     ["claimAutoStop", "claimGuardStop"].forEach(id => { const b = $(id); if (b) b.disabled = !running; });
   }
   function setClaimControlsDisabled(disabled) {
-    ["claimCount", "claimTarget", "guardHigh", "guardBatch", "guardInterval", "guardCap"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
+    ["claimCount", "guardHigh", "guardBatch", "guardInterval", "guardCap"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
     document.querySelectorAll("#claimTypeBox .claim-type, #claimScopeBox input[name='claimScope'], #claimPresets .claim-preset")
       .forEach(el => { el.disabled = disabled; });
   }
@@ -1155,11 +1155,9 @@
     const token = getToken();
     if (!token) return { error: "请先粘贴或自动获取 TOKEN" };
     const n = parseInt($("claimCount").value, 10);
-    const target = parseInt($("claimTarget").value, 10);
-    if (!(n > 0)) return { error: "单次领取数量必须是正整数" };
-    if (!(target > 0)) return { error: "自动领取目标总数必须是正整数" };
-    if (target < n) return { error: "目标总数不能小于单次领取数量" };
-    return { token, cfg: { type: CLAIM_TYPE, scope: claimScopeVal(), count: n, target } };
+    if (!(n > 0)) return { error: "领取数量必须是正整数" };
+    // 只保留一个数量：手动按当前库存有多少领多少；自动以该数为累计目标重试凑满
+    return { token, cfg: { type: CLAIM_TYPE, scope: claimScopeVal(), count: n, target: n } };
   }
   // 后台标签：把终态回报给扩展（触发系统通知、写状态）
   function bgReportDone(status, accumulated, target, msg) {
@@ -1697,7 +1695,6 @@
         if (cfg.cap) $("guardCap").value = String(cfg.cap);
       } else {
         if (cfg.count) { $("claimCount").value = String(cfg.count); syncClaimPresets(); }
-        if (cfg.target) $("claimTarget").value = String(cfg.target);
       }
     } catch (e) {}
     // 等启动流程回填 / 自动获取 TOKEN（最多约 15s），避免抢跑误报无 TOKEN
