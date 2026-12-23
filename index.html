@@ -154,7 +154,7 @@
         <circle cx="15" cy="15.5" r="1.2" fill="#fff7ed"/>
         <circle cx="12" cy="17.5" r="1.1" fill="#fde047"/>
       </svg>
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.8圣诞特别版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.9圣诞特别版</span></h1>
     </div>
     <div class="hdr-right">
       <span id="weatherTip"><svg class="gift-svg" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="14" height="9" rx="1.5" fill="#c62828"/><rect x="1" y="5" width="16" height="3" rx="1" fill="#b91c1c"/><rect x="8" y="5" width="2" height="11" fill="#fde047"/><path d="M9 5C7.5 2.8 5.2 2.6 5.2 4.4 5.2 5.6 7.2 5.8 9 5zM9 5c1.5-2.2 3.8-2.4 3.8-.6C12.8 5.6 10.8 5.8 9 5z" fill="#fde047"/></svg> 天气寒冷，各位请注意保暖！</span>
@@ -289,7 +289,7 @@
     </label>
     <span id="claimAutoMsg" class="hint" style="flex:1;min-width:160px"></span>
   </div>
-  <div class="hint" style="margin:2px 0 0;font-size:12px;line-height:1.5">自动领取二选一：<b>① 补到目标总量</b>——开始查一次当前合计作为基数（如 220），之后按每批实际到账条数累加，末批按剩余缺口收窄，贴住你设的目标（如 999）即停，中途不再每轮查余量、速度更快；<b>② 按本次条数领</b>——填要领的总数，领够即停。库存不足按实领、连续无货自停、失败中止。注意：累加口径代表“本次新领条数”，领取中若完成质检或释放，实时质检中会低于累加值；要边做边维持水位请用「更多功能 → 自动水位」。填正数硬上限时恢复每轮实时余量核对。沿用「后台挂机」勾选。</div>
+  <div class="hint" style="margin:2px 0 0;font-size:12px;line-height:1.5">自动领取二选一：<b>① 补到目标总量</b>——开始查一次当前合计作为基数（如 220），之后按每批实际到账条数累加，末批按剩余缺口收窄，贴住你设的目标（如 999）即停，中途不再每轮查余量、速度更快；<b>② 按本次条数领</b>——填要领的总数，领够即停。库存不足按实领；暂时无货、没凑到或库存未刷新时会持续等待重试、不再因连续几轮无货自动停止，可随时手动「停止」，仅接口异常/失败才中止。注意：累加口径代表“本次新领条数”，领取中若完成质检或释放，实时质检中会低于累加值；要边做边维持水位请用「更多功能 → 自动水位」。填正数硬上限时恢复每轮实时余量核对。沿用「后台挂机」勾选。</div>
   <div id="claimBgBanner" hidden style="margin-top:6px;padding:6px 10px;border-radius:8px;background:#fff4e5;color:#b06000;font-size:12px;line-height:1.5"></div>
   </div>
   <div class="row" id="claimCopyRow" hidden>
@@ -369,7 +369,7 @@
   <script>
   // 脚本缓存版本号跟随页面版本：3.0.5 → v=305，3.0.6 → v=306；首次下载后第二次本地命中，改脚本发版时同步 bump
   (function () {
-    var v = "308";
+    var v = "309";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
