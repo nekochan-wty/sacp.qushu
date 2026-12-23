@@ -328,7 +328,8 @@
     if (!full) { tag += "_s" + [...st].sort().join(""); desc += ` · 仅 ${[...st].sort().map(s => CFG.statusDesc[s] || s).join("/")}`; }
 
     const sub = count(list, statusKey);
-    const lines = [`<b>${esc(desc)} · 共 ${list.length} 条</b>`];
+    const lines = [`<b>【${esc(desc)}】共 ${list.length} 条</b>`];
+    Object.entries(sub).forEach(([k, v]) => lines.push(`  ${esc(k)}：${v} 条`));
 
     if (!list.length) {
       lines.push("没有数据可导出");
@@ -344,13 +345,22 @@
         $("dl").disabled = true; $("dlMsg").textContent = "";
         return;
       }
+      const ld = $("ledgerDate").value;
+      const ow = tokenOwner(getToken());
       const fn = (kind === "txt") ? `sacp_${tag}_table.txt` : `sacp_${tag}.${EXT[kind]}`;
       lines.push(`文件名：${esc(fn)}`);
+      if (kind === "txt") lines.push(`内容：制表符分隔表格（可直接粘贴进表格）`);
       lines.push(`列：${cols.map(c => c.title).join("、")}`);
+      if (cols.some(c => c.key === "date")) lines.push(`A 列日期：${ld ? ld.replace(/-/g, "/") : "（留空）"}`);
+      if (cols.some(c => c.key === "qualityUserName")) lines.push(`质检员列：${ow ? ow + "（按 TOKEN 本人）" : "按记录"}`);
+      if (cols.some(c => c.key === "qualityStatusDesc")) lines.push(`质检状态列：完成类按台账文案（质检通过 / 质检不通过 / 通过含告警），质检中、待复检留空`);
+      if (cols.some(c => c.key === "link")) lines.push(`链接列：完整 URL 文本（xlsx 在本地 Excel 可点；腾讯文档不支持粘贴超链接/公式，贴过去就是纯文本网址）`);
     } else if (kind === "names") {
-      lines.push(`文件名：sacp_${esc(tag)}.${EXT.names}（只要数据集名称）`);
+      lines.push(`文件名：sacp_${esc(tag)}.${EXT.names}`);
+      lines.push(`内容：只要数据集名称，一行一个（B 列数据）`);
     } else {
-      lines.push(`文件名：sacp_${esc(tag)}.json（全部字段）`);
+      lines.push(`文件名：sacp_${esc(tag)}.json`);
+      lines.push(`内容：全部字段（不受列勾选影响）`);
     }
     $("preview").innerHTML = lines.join("\n");
     $("dl").disabled = false;
@@ -362,13 +372,13 @@
     const map = count(SCOPED, statusKey);
     $("statusFilter").innerHTML = STATUSES.map(s => {
       const key = `[${s}] ${CFG.statusDesc[s] || ""}`;
-      return `<label><input type="checkbox" name="st" value="${s}" checked><span>${esc(key)} · ${map[key] || 0} 条</span></label>`;
+      return `<label><input type="checkbox" name="st" value="${s}" checked>${esc(key)}（${map[key] || 0} 条）</label>`;
     }).join("");
   }
 
   function renderCols() {
     $("cols").innerHTML = ledgerCols().map(c =>
-      `<label><input type="checkbox" name="col" value="${c.key}" checked><span>${esc(c.title)}</span></label>`
+      `<label><input type="checkbox" name="col" value="${c.key}" checked>${esc(c.title)}</label>`
     ).join("");
   }
 
@@ -430,9 +440,9 @@
     const token = getToken();
     if (!token) { setMsg("请先粘贴 TOKEN", "err"); return; }
     const modes = Array.from(document.querySelectorAll('#modeBox input[name="mode"]:checked')).map(i => i.value);
-    if (!modes.length) { setMsg("请至少选择一项数据类型", "err"); return; }
+    if (!modes.length) { setMsg("请至少勾选一项「拉取内容」（完成 / 质检中 / 待复检 / 全部状态）", "err"); return; }
     const pdate = $("pullDate").value;
-    if (modes.includes("done") && !parseDay(pdate)) { setMsg("请先选择日期", "err"); return; }
+    if (modes.includes("done") && !parseDay(pdate)) { setMsg("请先选日期（「完成」按这天的 finishTime 筛）", "err"); return; }
     const tFrom = ($("timeFrom") && $("timeFrom").value) || "";
     const tTo = ($("timeTo") && $("timeTo").value) || "";
     const fromMin = tFrom ? parseHM(tFrom) : null;
@@ -475,20 +485,24 @@
       const add = (arr) => { for (const x of arr) { const k = x.id != null ? x.id : x.datasetId; if (!seen.has(k)) { seen.add(k); scoped.push(x); } } };
       const notes = [];
       if (modes.includes("all")) {
-        add(all.filter(matchAll));
-        notes.push(`全部状态${rangeText}`);
+        const arr = all.filter(matchAll);
+        add(arr);
+        notes.push(`全部状态${rangeText}：${arr.length} 条`);
       } else {
         if (modes.includes("done")) {
-          add(all.filter(matchDone));
-          notes.push(`完成 ${pdate}${rangeText}`);
+          const arr = all.filter(matchDone);
+          add(arr);
+          notes.push(`完成 ${pdate}${rangeText}（finishTime 在这天）：${arr.length} 条`);
         }
         if (modes.includes("zj")) {
-          add(all.filter(matchZj));
-          notes.push(`质检中${rangeText}`);
+          const arr = all.filter(matchZj);
+          add(arr);
+          notes.push(`质检中（全部，按领取时间）${rangeText}：${arr.length} 条`);
         }
         if (modes.includes("fj")) {
-          add(all.filter(matchFj));
-          notes.push(`待复检${rangeText}`);
+          const arr = all.filter(matchFj);
+          add(arr);
+          notes.push(`待复检（全部，按领取时间）${rangeText}：${arr.length} 条`);
         }
       }
       const matchedTotal = scoped.length;
@@ -504,8 +518,7 @@
       SCOPED = scoped;
       STATUSES = Array.from(new Set(scoped.map(x => Number(x.qualityStatus)))).sort((a, b) => a - b);
       const sm = count(scoped, statusKey);
-      const statusChips = Object.entries(sm).map(([k, v]) => `<span class="q-stat">${esc(k)} · ${v} 条</span>`).join("");
-      $("summary").innerHTML = `<div class="q-sum-title">已拉取 ${scoped.length} 条</div><div class="q-tip" style="margin-top:2px">${esc(notes.join(" · "))}</div>` + (statusChips ? `<div class="q-stats">${statusChips}</div>` : "");
+      $("summary").innerHTML = `<div><b>${esc(summaryNote)}</b></div>` + (scoped.length ? statusTable(sm) : "");
       $("pullMsg").textContent = `完成（${scoped.length} 条）`;
       $("pulled").hidden = false;
       renderStatusFilter();
