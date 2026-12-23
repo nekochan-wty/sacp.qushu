@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.8.2圣诞特别版";
+  const VERSION = "2.8.3圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1211,8 +1211,7 @@
       el.textContent = msg;
       el.style.color = src === "cloud" ? "#137333" : (src === "off" ? "#777" : "#b06000");
     }
-    // 公告改为弹窗：打开时弹一次，点「我已知晓」后记住（公告内容变化才会再弹）；右上角「更新日志」可随时查看
-    showNotice(false);
+    // 公告不再自动弹窗提示；右上角「更新日志」仍可手动查看
   }
 
   const ACK_KEY = "sacp_notice_ack";
