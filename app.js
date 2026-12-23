@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.7圣诞特别版";
+  const VERSION = "3.0.8圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1294,69 +1294,117 @@
     let lastMine = null;
     let planned = null; // 预计补领空间，仅用于进度分母 / 通知展示
     const MAX_STALE = 5; // 连续无效轮次上限：库存为0/没凑到/提交未扣库存，达到后自动停止
+    // 快速累计口径（未设正数硬顶时）：启动只查一次当前合计作为基数，之后按每批实际到账
+    // delta 累加凑缺口，循环中不再每轮查账号余量；末批按剩余收窄，台账延迟也不易超领。
+    // 显式设置正数硬上限 cap 时，保留每轮实时余量 + 在途修正的保守路径。
+    const fastAccum = !(cap > 0);
+    let baseMine = 0;
+    let totalWanted = 0;
+    let reportTarget = goal === "amount" ? amount : high;
     try {
-      while (!CLAIM_AUTO_STOP) {
-        // 每轮先核对行车+泊车合计，并用合计增量核销在途
-        let dMine, pMine, mine;
+      if (fastAccum) {
         try {
-          const pair = await queryMyTotalPair(token);
-          dMine = pair.driving; pMine = pair.parking; mine = pair.total;
+          const pair0 = await queryMyTotalPair(token);
+          baseMine = pair0.total;
         } catch (e) { CLAIM_BG.endReason = "error"; throw e; }
-
-        if (inflight > 0 && lastMine != null) {
-          const grown = mine - lastMine;
-          if (grown > 0) inflight = Math.max(0, inflight - grown);
-        }
-        if (goal === "target" && mine >= high) inflight = 0;
-        lastMine = mine;
-        const est = mine + inflight; // 保守预估：当前合计 + 尚未到账的已领数量
-        if (goal === "target" && planned == null) {
-          planned = Math.max(1, high - mine);
-          bgSync({ target: planned });
-        }
-
-        // cap=0 表示不设硬上限；仅在用户显式填正数时按账号总量裁剪（两种口径共用）。
-        const room = cap > 0 ? Math.floor(cap - est) : Infinity;
-        if (cap > 0 && room < 1) {
-          CLAIM_BG.endReason = "reached";
-          claimAutoSetMsg(`账号预估合计约 ${est} 条，已到硬上限 ${cap}，自动领取停止`, "ok");
-          break;
-        }
-
-        // 两种停止口径：
-        //  target=贴账号目标总量，gap 已扣在途，末批收窄防超领；
-        //  amount=按本次实际累计领取条数，领够 amount 即停，不看目标水位。
-        let want = 0;
         if (goal === "amount") {
-          const remain = Math.max(0, Math.floor(amount - accumulated));
+          totalWanted = Math.max(0, Math.floor(amount));
+        } else if (baseMine >= high) {
+          CLAIM_BG.endReason = "reached";
+          totalWanted = 0;
+          planned = 0;
+          reportTarget = 0;
+          bgSync({ target: 0 });
+          claimAutoSetMsg(`当前合计约 ${baseMine} 条，已达目标 ${high}，无需补领 ✓`, "ok");
+          return;
+        } else {
+          totalWanted = Math.max(1, Math.floor(high - baseMine));
+        }
+        planned = totalWanted;
+        reportTarget = totalWanted;
+        bgSync({ target: totalWanted });
+        claimAutoSetMsg(goal === "amount"
+          ? `按条数领取：本次目标 ${totalWanted} 条，开始…`
+          : `起始合计 ${baseMine} 条，目标 ${high}，约需补 ${totalWanted} 条，开始…`);
+      }
+      while (!CLAIM_AUTO_STOP) {
+        let want = 0;
+        let est = null, mine = null, dMine = null, pMine = null;
+        if (fastAccum) {
+          // 纯累计：剩余 = 本次计划总数 − 已实际到账；不查账号余量、不依赖在途估算。
+          const remain = Math.max(0, Math.floor(totalWanted - accumulated));
           if (remain < 1) {
             CLAIM_BG.endReason = "reached";
-            claimAutoSetMsg(`本次已累计领取 ${accumulated} 条，达到设定数量 ${amount}，自动领取停止 ✓`, "ok");
+            claimAutoSetMsg(goal === "amount"
+              ? `本次已累计领取 ${accumulated} 条，达到设定数量 ${totalWanted}，自动领取停止 ✓`
+              : `已累计补领 ${accumulated} 条（${baseMine} 起，约至 ${baseMine + accumulated}），贴近目标 ${high}，自动领取停止 ✓`, "ok");
             break;
           }
-          want = Math.min(batch, room, remain);
-          claimAutoSetMsg(`按条数领取：本次已领 ${accumulated}/${amount} 条，本轮按${info.name}库存最多领 ${want} 条${cap > 0 ? `（硬顶 ${cap}）` : ""}…`);
+          want = Math.min(batch, remain);
+          claimAutoSetMsg(goal === "amount"
+            ? `按条数领取：已领 ${accumulated}/${totalWanted} 条，本轮按${info.name}库存最多领 ${want} 条…`
+            : `起始 ${baseMine} → 目标 ${high}：已补 ${accumulated}/${totalWanted} 条，本轮按${info.name}库存最多领 ${want} 条…`);
         } else {
-          if (est >= high) {
+          // 保守路径（cap>0）：每轮先核对行车+泊车合计，并用合计增量核销在途。
+          try {
+            const pair = await queryMyTotalPair(token);
+            dMine = pair.driving; pMine = pair.parking; mine = pair.total;
+          } catch (e) { CLAIM_BG.endReason = "error"; throw e; }
+
+          if (inflight > 0 && lastMine != null) {
+            const grown = mine - lastMine;
+            if (grown > 0) inflight = Math.max(0, inflight - grown);
+          }
+          if (goal === "target" && mine >= high) inflight = 0;
+          lastMine = mine;
+          est = mine + inflight; // 保守预估：当前合计 + 尚未到账的已领数量
+          if (goal === "target" && planned == null) {
+            planned = Math.max(1, high - mine);
+            bgSync({ target: planned });
+          }
+
+          // cap=0 表示不设硬上限；仅在用户显式填正数时按账号总量裁剪。
+          const room = cap > 0 ? Math.floor(cap - est) : Infinity;
+          if (cap > 0 && room < 1) {
             CLAIM_BG.endReason = "reached";
-            claimAutoSetMsg(`账号合计约 ${est} 条（行车${dMine}/泊车${pMine}${inflight > 0 ? `，在途${inflight}` : ""}），已到目标 ${high}，自动补领停止 ✓`, "ok");
+            claimAutoSetMsg(`账号预估合计约 ${est} 条，已到硬上限 ${cap}，自动领取停止`, "ok");
             break;
           }
-          // gap 为距目标水位的保守缺口（已扣在途），末批按 gap 收窄，尽量贴住目标总量。
-          const gap = Math.max(0, Math.floor(high - est));
-          if (gap < 1) {
-            CLAIM_BG.endReason = "reached";
-            claimAutoSetMsg(`账号预估合计约 ${est} 条，已贴近目标 ${high}，自动补领停止 ✓`, "ok");
-            break;
+
+          // 两种停止口径：target=贴目标总量（gap 已扣在途，末批收窄）；amount=按累计条数。
+          if (goal === "amount") {
+            const remain = Math.max(0, Math.floor(amount - accumulated));
+            if (remain < 1) {
+              CLAIM_BG.endReason = "reached";
+              claimAutoSetMsg(`本次已累计领取 ${accumulated} 条，达到设定数量 ${amount}，自动领取停止 ✓`, "ok");
+              break;
+            }
+            want = Math.min(batch, room, remain);
+            claimAutoSetMsg(`按条数领取：本次已领 ${accumulated}/${amount} 条，本轮按${info.name}库存最多领 ${want} 条（硬顶 ${cap}）…`);
+          } else {
+            if (est >= high) {
+              CLAIM_BG.endReason = "reached";
+              claimAutoSetMsg(`账号合计约 ${est} 条（行车${dMine}/泊车${pMine}${inflight > 0 ? `，在途${inflight}` : ""}），已到目标 ${high}，自动补领停止 ✓`, "ok");
+              break;
+            }
+            const gap = Math.max(0, Math.floor(high - est));
+            if (gap < 1) {
+              CLAIM_BG.endReason = "reached";
+              claimAutoSetMsg(`账号预估合计约 ${est} 条，已贴近目标 ${high}，自动补领停止 ✓`, "ok");
+              break;
+            }
+            want = Math.min(batch, room, gap);
+            claimAutoSetMsg(`合计 ${mine}${inflight > 0 ? `（在途${inflight}，预估${est}）` : ""} 低于目标 ${high}（还差约 ${gap} 条），按${info.name}库存补领，本轮最多 ${want} 条（硬顶 ${cap}）…`);
           }
-          want = Math.min(batch, room, gap);
-          claimAutoSetMsg(`合计 ${mine}${inflight > 0 ? `（在途${inflight}，预估${est}）` : ""} 低于目标 ${high}（还差约 ${gap} 条），按${info.name}库存补领，本轮最多 ${want} 条${cap > 0 ? `（硬顶 ${cap}）` : ""}…`);
         }
         if (want < 1) {
           CLAIM_BG.endReason = "reached";
-          claimAutoSetMsg(`当前可领空间为 0，自动领取停止（合计约 ${est}，本次累计 ${accumulated}）`, "ok");
+          claimAutoSetMsg(`当前可领空间为 0，自动领取停止（本次累计 ${accumulated}）`, "ok");
           break;
         }
+        const progressCtx = fastAccum
+          ? `累计 ${accumulated}/${totalWanted}`
+          : `合计约 ${est}/${high}，累计 ${accumulated}`;
 
         const total = await queryClaimTotal(token, type, scope);
         CLAIM_COUNTS[type] = total;
@@ -1364,8 +1412,8 @@
         $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
         if (total <= 0) {
           stale++;
-          if (stale >= MAX_STALE) { CLAIM_BG.endReason = "stale"; claimAutoSetMsg(`连续 ${MAX_STALE} 轮${info.name}无可领取数据（可能已被他人领走或库存未刷新），已自动停止（合计约 ${est}，本次累计 ${accumulated}）`, "err"); break; }
-          claimAutoSetMsg(`${info.name}当前没有可领取的数据，0.5 秒后自动重试…（${stale}/${MAX_STALE}，合计约 ${est}/${high}，累计 ${accumulated}）`);
+          if (stale >= MAX_STALE) { CLAIM_BG.endReason = "stale"; claimAutoSetMsg(`连续 ${MAX_STALE} 轮${info.name}无可领取数据（可能已被他人领走或库存未刷新），已自动停止（${progressCtx}）`, "err"); break; }
+          claimAutoSetMsg(`${info.name}当前没有可领取的数据，0.5 秒后自动重试…（${stale}/${MAX_STALE}，${progressCtx}）`);
           await sleep(500);
           continue;
         }
@@ -1408,9 +1456,16 @@
           $("claimCopyMsg").textContent = "";
         }
 
-        const progressText = goal === "amount"
-          ? `第 ${round} 轮领取 ${delta} 条，本次累计 ${accumulated}/${amount}`
-          : `第 ${round} 轮领取 ${delta} 条，账号合计 ${mine}${inflight > 0 ? `+在途${inflight}` : ""}（预估 ${mine + inflight}/${high}${cap > 0 ? `，硬顶 ${cap}` : ""}），本次累计 ${accumulated}`;
+        let progressText;
+        if (fastAccum) {
+          progressText = goal === "amount"
+            ? `第 ${round} 轮领取 ${delta} 条，本次累计 ${accumulated}/${totalWanted}`
+            : `第 ${round} 轮领取 ${delta} 条，已补 ${accumulated}/${totalWanted}（${baseMine} → 目标 ${high}）`;
+        } else {
+          progressText = goal === "amount"
+            ? `第 ${round} 轮领取 ${delta} 条，本次累计 ${accumulated}/${amount}`
+            : `第 ${round} 轮领取 ${delta} 条，账号合计 ${mine}${inflight > 0 ? `+在途${inflight}` : ""}（预估 ${mine + inflight}/${high}${cap > 0 ? `，硬顶 ${cap}` : ""}），本次累计 ${accumulated}`;
+        }
         claimAutoSetMsg(progressText, "ok");
 
         if (CLAIM_AUTO_STOP) { CLAIM_BG.endReason = "stopped"; break; }
@@ -1433,7 +1488,7 @@
       $("claimBtn").disabled = false;
       $("claimRefresh").disabled = false;
       setClaimControlsDisabled(false);
-      if (CLAIM_BG.isBgTab) bgReportDone(bgStatus, accumulated, goal === "amount" ? amount : (planned || high), CLAIM_BG.snap.msg);
+      if (CLAIM_BG.isBgTab) bgReportDone(bgStatus, accumulated, reportTarget, CLAIM_BG.snap.msg);
     }
   }
 
