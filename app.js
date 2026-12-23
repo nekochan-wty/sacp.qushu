@@ -1095,9 +1095,7 @@
   $("claimAutoStart").addEventListener("click", runAutoClaim);
   function setClaimAutoBoxVisible(show) {
     const box = $("claimAutoBox");
-    const hint = $("claimAutoHint");
     if (box) box.hidden = !show;
-    if (hint) hint.textContent = show ? "按 F8 收起自动领取" : "按 F8 打开自动领取";
   }
   function toggleClaimAutoBox() {
     const box = $("claimAutoBox");
