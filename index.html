@@ -84,6 +84,43 @@
   @keyframes snowBg { 0% { transform: translate3d(0, -20px, 0) rotate(0deg); opacity: 0; } 10% { opacity: .9; } 90% { opacity: .85; } 100% { transform: translate3d(var(--sway, 12px), 110vh, 0) rotate(180deg); opacity: 0; } }
   .snow-trail { position: fixed; pointer-events: none; z-index: 9998; font-size: 13px; color: #bfdbfe; text-shadow: 0 0 5px #fff, 0 0 2px #fff; animation: snowTrail 1.1s ease-out forwards; }
   @keyframes snowTrail { from { opacity: .95; transform: translate(-50%, -50%) translateX(0) scale(.85) rotate(0deg); } to { opacity: 0; transform: translate(-50%, 20px) translateX(var(--drift, 0px)) scale(.55) rotate(24deg); } }
+
+  /* 质检取数 · 简洁卡片布局 */
+  .token-card { background: rgba(255,255,255,.82); border: 1px solid #e4ebe6; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+  .token-card .q-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 4px; }
+  .token-card .q-label span { font-size: 11px; color: #98a2ad; font-weight: 400; }
+  .token-card textarea { min-height: 30px; background: #fff; }
+  .token-card .row { margin-top: 6px; flex-wrap: wrap; gap: 6px; }
+  .token-card button { padding: 4px 10px; font-size: 12px; }
+  .q-card { background: rgba(255,255,255,.86); border: 1px solid #e4ebe6; border-radius: 12px; padding: 12px 14px; margin-top: 10px; box-shadow: 0 2px 8px rgba(23,77,54,.04); }
+  .q-head { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: #174d36; margin-bottom: 2px; }
+  .q-num { width: 18px; height: 18px; border-radius: 50%; background: #e8f3ec; color: #177245; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; flex-shrink: 0; }
+  .q-field { margin-top: 10px; }
+  .q-label { display: block; font-size: 12px; color: #4b5563; margin: 0 0 4px; font-weight: 500; }
+  .q-tip { font-size: 11px; color: #98a2ad; }
+  .q-inline { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .q-inline input[type=time] { flex: 1; min-width: 96px; }
+  .q-card .row { flex-wrap: wrap; }
+  .q-card input[type=date], .q-card input[type=time], .q-card input[type=number], .q-card select { background: #fff; border-color: #dfe5e1; }
+  .q-card #pullDate { width: 150px; }
+  .q-card #limitNum { width: 110px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips label { display: inline-flex; align-items: center; gap: 4px; margin: 0; padding: 5px 10px; border: 1px solid #dfe5e1; border-radius: 999px; background: #fff; font-size: 12px; color: #374151; cursor: pointer; line-height: 1.4; }
+  .chips label:has(input:checked) { border-color: #177245; background: #eef7f1; color: #14532d; font-weight: 600; }
+  .chips input { margin: 0; }
+  .q-more { margin-top: 10px; border-top: 1px dashed #e5ebe7; padding-top: 8px; }
+  .q-more summary { cursor: pointer; font-size: 12px; color: #177245; list-style: none; display: flex; align-items: center; gap: 6px; user-select: none; }
+  .q-more summary::-webkit-details-marker { display: none; }
+  .q-more summary::before { content: "＋"; font-size: 12px; }
+  .q-more[open] summary::before { content: "－"; }
+  .q-more summary span { font-size: 11px; color: #98a2ad; font-weight: 400; }
+  .q-more .q-field { margin-top: 8px; }
+  #summary { font-size: 12px; color: #374151; }
+  .q-sum-title { font-size: 13px; font-weight: 600; color: #174d36; }
+  .q-stats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .q-stat { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #f1f5f2; color: #4b5563; }
+  #preview { background: #f8faf9; border-color: #e4ebe6; line-height: 1.7; }
+  #ledgerDate { width: 140px; }
 </style>
 </head>
 <body>
@@ -99,7 +136,7 @@
         <circle cx="15" cy="15.5" r="1.2" fill="#fff7ed"/>
         <circle cx="12" cy="17.5" r="1.1" fill="#fde047"/>
       </svg>
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.8.4圣诞特别版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.9.0圣诞特别版</span></h1>
     </div>
     <div class="hdr-right">
       <span id="weatherTip"><svg class="gift-svg" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="14" height="9" rx="1.5" fill="#c62828"/><rect x="1" y="5" width="16" height="3" rx="1" fill="#b91c1c"/><rect x="8" y="5" width="2" height="11" fill="#fde047"/><path d="M9 5C7.5 2.8 5.2 2.6 5.2 4.4 5.2 5.6 7.2 5.8 9 5zM9 5c1.5-2.2 3.8-2.4 3.8-.6C12.8 5.6 10.8 5.8 9 5z" fill="#fde047"/></svg> 天气寒冷，各位请注意保暖！</span>
@@ -119,65 +156,89 @@
     </div>
   </div>
 
-  <label for="token">TOKEN（Bearer 后面那串，过期才换）</label>
-  <textarea id="token" rows="2" spellcheck="false" placeholder="粘贴 TOKEN（eyJ 开头）"></textarea>
-  <div class="row">
-    <button id="save">保存 TOKEN</button>
-    <button id="autoTok">自动获取 TOKEN</button>
-    <span id="tokMsg" class="hint"></span>
+  <div class="token-card">
+    <label class="q-label" for="token">TOKEN <span>过期才需要更换</span></label>
+    <textarea id="token" rows="1" spellcheck="false" placeholder="粘贴 TOKEN（eyJ 开头），或点右侧自动获取"></textarea>
+    <div class="row">
+      <button id="autoTok" type="button">自动获取 TOKEN</button>
+      <button id="save" type="button">保存</button>
+      <span id="tokMsg" class="hint"></span>
+    </div>
   </div>
 
   <section id="panelQuality" class="panel">
-  <div class="sec">① 拉取条件</div>
-  <label for="pullDate">日期（选「完成」时按这天的完成时间 finishTime 筛；默认今天）</label>
-  <input id="pullDate" type="date">
-  <label>时间段（选填，只看几点到几点；完成按完成时间 finishTime，质检中按领取时间 claimTime；留空 = 不限）</label>
-  <div class="row" style="margin-top:0">
-    <input id="timeFrom" type="time">
-    <span class="hint">到</span>
-    <input id="timeTo" type="time">
-    <span class="hint">留空 = 全天</span>
+  <div class="q-card">
+    <div class="q-head"><span class="q-num">1</span>拉取数据</div>
+    <div class="q-field">
+      <label class="q-label" for="pullDate">日期</label>
+      <input id="pullDate" type="date">
+    </div>
+    <div class="q-field">
+      <div class="q-label">数据类型</div>
+      <div class="opts chips" id="modeBox">
+        <label><input type="checkbox" name="mode" value="done" checked><span>完成</span></label>
+        <label><input type="checkbox" name="mode" value="zj"><span>质检中</span></label>
+        <label><input type="checkbox" name="mode" value="fj"><span>待复检</span></label>
+        <label><input type="checkbox" name="mode" value="all"><span>全部状态</span></label>
+      </div>
+    </div>
+    <details class="q-more">
+      <summary>更多筛选 <span>时间段 / 数量上限</span></summary>
+      <div class="q-field">
+        <label class="q-label" for="timeFrom">时间段</label>
+        <div class="q-inline">
+          <input id="timeFrom" type="time">
+          <span class="q-tip">至</span>
+          <input id="timeTo" type="time">
+          <span class="q-tip">不填为全天</span>
+        </div>
+      </div>
+      <div class="q-field">
+        <label class="q-label" for="limitNum">数量上限</label>
+        <input id="limitNum" type="number" min="1" placeholder="不限">
+      </div>
+    </details>
+    <div class="row">
+      <button id="pull" class="primary">拉取</button>
+      <span id="pullMsg" class="hint"></span>
+    </div>
+    <div id="msg"></div>
   </div>
-  <label>拉取内容（可多选；勾几项就一起拉，服务端按所选状态合并过滤）</label>
-  <div class="opts" id="modeBox">
-    <label><input type="checkbox" name="mode" value="done" checked>完成（所选日期完成：通过 / 通过含告警 / 不通过）</label>
-    <label><input type="checkbox" name="mode" value="zj">质检中（全部，不过滤日期，按领取时间）</label>
-    <label><input type="checkbox" name="mode" value="fj">待复检（全部，不过滤日期，按领取时间）</label>
-    <label><input type="checkbox" name="mode" value="all">全部状态（不过滤，最慢）</label>
-  </div>
-  <label for="limitNum">数量上限（选填，只要前 N 条；留空 = 全部。例如拉了 400 条只要 100 条就填 100，凑够 100 条会停止翻页不浪费）</label>
-  <input id="limitNum" type="number" min="1" placeholder="例如 100" style="width:110px">
-  <div class="row">
-    <button id="pull" class="primary">拉取</button>
-    <span id="pullMsg" class="hint"></span>
-  </div>
-  <div id="msg"></div>
 
   <div id="pulled" hidden>
-    <div id="summary"></div>
-    <hr>
-    <div class="sec">② 只要哪些数据（按质检状态细化，默认全选）</div>
-    <div id="statusFilter" class="opts"></div>
-    <hr>
-    <div class="sec">③ 导出格式与列</div>
-    <div class="opts" id="fmtOpts">
-      <label><input type="radio" name="fmt" value="xlsx" checked>Excel 表格（.xlsx，链接可点）</label>
-      <label><input type="radio" name="fmt" value="csv">CSV（逗号分隔，带 BOM，Excel 可直接打开）</label>
-      <label><input type="radio" name="fmt" value="txt">TXT 文本（可直接粘贴进表格）</label>
-      <label id="txtNamesRow" style="display:none;margin-left:22px"><input type="checkbox" id="txtNames">TXT 只要数据集名称（一行一个）</label>
-      <label><input type="radio" name="fmt" value="md">Markdown 表格（.md）</label>
-      <label><input type="radio" name="fmt" value="json">JSON（全部字段）</label>
+    <div class="q-card">
+      <div id="summary"></div>
     </div>
-    <div id="colBox" class="pad">
-      <label>Excel 只要这些列（取消勾选 = 不要这列）：</label>
-      <div id="cols" class="opts"></div>
-      <label for="ledgerDate">台账日期（Excel 的 A 列，选填；留空则 A 列留空）</label>
-      <input id="ledgerDate" type="date">
-    </div>
-    <div id="preview"></div>
-    <div class="row">
-      <button id="dl" class="primary">确定下载</button>
-      <span id="dlMsg" class="hint"></span>
+    <div class="q-card">
+      <div class="q-head"><span class="q-num">2</span>筛选与导出</div>
+      <div class="q-field">
+        <div class="q-label">质检状态</div>
+        <div id="statusFilter" class="opts chips"></div>
+      </div>
+      <div class="q-field">
+        <div class="q-label">导出格式</div>
+        <div class="opts chips" id="fmtOpts">
+          <label><input type="radio" name="fmt" value="xlsx" checked><span>Excel</span></label>
+          <label><input type="radio" name="fmt" value="csv"><span>CSV</span></label>
+          <label><input type="radio" name="fmt" value="txt"><span>TXT</span></label>
+          <label><input type="radio" name="fmt" value="md"><span>Markdown</span></label>
+          <label><input type="radio" name="fmt" value="json"><span>JSON</span></label>
+          <label id="txtNamesRow" style="display:none"><input type="checkbox" id="txtNames"><span>只要数据集名称</span></label>
+        </div>
+      </div>
+      <div id="colBox" class="q-field">
+        <div class="q-label">导出列</div>
+        <div id="cols" class="opts chips"></div>
+        <div class="q-field">
+          <label class="q-label" for="ledgerDate">台账日期</label>
+          <input id="ledgerDate" type="date">
+        </div>
+      </div>
+      <div id="preview"></div>
+      <div class="row">
+        <button id="dl" class="primary">确定下载</button>
+        <span id="dlMsg" class="hint"></span>
+      </div>
     </div>
   </div>
   </section>
