@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.9.0圣诞特别版";
+  const VERSION = "2.9.1圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -209,11 +209,17 @@
     if (res.status === 401) throw new Error("401 TOKEN 过期，请点「自动获取 TOKEN」或重新粘贴 TOKEN");
     if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
     if (!res.ok) throw new Error("HTTP " + res.status);
-    return res.json || {};
+    const j = res.json || {};
+    // 业务码非 0 视为查询异常（如 405 请求方法不正确，多为扩展后台未更新到支持 GET），交给上层单独计数，不能当成“无素材”
+    if (j.code != null && Number(j.code) !== 0 && Number(j.code) !== 200) {
+      throw new Error(j.msg || ("接口返回异常: " + j.code));
+    }
+    return j.data || {};
   }
 
   // ---------- 更多功能：无素材数据排查（仅质检中） ----------
   let PROBE_BAD = [];
+  let PROBE_ERRS = [];
   function probeVectorUrl(x) {
     const sp = /DRIVING/i.test(x.taskTypeCode || "") ? "OCC_DRIVING_PRELABEL_TRAIN_1.0.0" : "OCC_PRELABEL_TRAIN_1.0.0";
     return `https://sacp.seres.cn/gateway/sacp-vector-server/data/info/${x.datasetId}?sourceType=Train&specVersionCode=${sp}`;
@@ -230,9 +236,12 @@
     el.textContent = text || "";
     el.className = cls || "hint";
   }
-  function renderProbeResult(totalN, bad) {
+  function renderProbeResult(totalN, bad, errs) {
+    errs = errs || [];
     const summary = $("probeSummary");
-    if (summary) summary.innerHTML = `<div>共核对 <b>${totalN}</b> 条质检中数据，其中素材为空 <b>${bad.length}</b> 条。</div>`;
+    let html = `<div>共核对 <b>${totalN}</b> 条质检中数据，其中素材为空 <b>${bad.length}</b> 条。</div>`;
+    if (errs.length) html += `<div style="color:#b06000;margin-top:2px;">另有 <b>${errs.length}</b> 条查询异常（未计入上面的无素材）；多为扩展后台未更新到支持 GET，请在 edge://extensions 重新加载扩展后再查。</div>`;
+    if (summary) summary.innerHTML = html;
     const box = $("probeTable");
     if (!bad.length) { $("probeResult").hidden = true; if (box) box.innerHTML = ""; return; }
     const rows = bad.map(x => `<tr>
@@ -266,7 +275,7 @@
         pageNo++;
       }
       // 2) 并发 4 条核对素材映射（rebuildAssets 为空 = 无照片/点云/视频）
-      const bad = [];
+      const bad = [], errs = [];
       let done = 0, idx = 0;
       const totalN = rows.length;
       const CONC = 4;
@@ -275,19 +284,21 @@
           const x = rows[idx++];
           let rb = 0;
           try {
-            const j = await sacpGet(token, probeVectorUrl(x));
-            const d = j.data || {};
+            const d = await sacpGet(token, probeVectorUrl(x));
             rb = d.rebuildAssets ? Object.keys(d.rebuildAssets).length : 0;
-          } catch (e) { rb = -1; } // 单条查询失败不计入素材为空，避免误判
+          } catch (e) { rb = -1; } // 查询异常（405/401/网络等）单独计数，不计入无素材
           if (rb === 0) bad.push(x);
+          else if (rb === -1) errs.push(x);
           done++;
           if (done % 20 === 0 || done === totalN) probeSetMsg(`正在核对素材… ${done} / ${totalN}`);
         }
       }
       await Promise.all(Array.from({ length: CONC }, worker));
       PROBE_BAD = bad;
-      renderProbeResult(totalN, bad);
-      probeSetMsg(bad.length ? `排查完成：${bad.length} 条素材为空。` : "排查完成：质检中数据素材均正常。", "ok");
+      PROBE_ERRS = errs;
+      renderProbeResult(totalN, bad, errs);
+      if (errs.length) probeSetMsg(`排查完成：${bad.length} 条素材为空，${errs.length} 条查询异常（请先重载扩展）。`, "err");
+      else probeSetMsg(bad.length ? `排查完成：${bad.length} 条素材为空。` : "排查完成：质检中数据素材均正常。", "ok");
     } catch (e) {
       probeSetMsg("排查失败：" + (e && e.message ? e.message : e), "err");
     } finally {
