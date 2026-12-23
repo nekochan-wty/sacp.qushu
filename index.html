@@ -109,7 +109,7 @@
         <circle cx="15" cy="15.5" r="1.2" fill="#fff7ed"/>
         <circle cx="12" cy="17.5" r="1.1" fill="#fde047"/>
       </svg>
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.9.2圣诞特别版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.8.5圣诞特别版</span></h1>
     </div>
     <div class="hdr-right">
       <span id="weatherTip"><svg class="gift-svg" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="14" height="9" rx="1.5" fill="#c62828"/><rect x="1" y="5" width="16" height="3" rx="1" fill="#b91c1c"/><rect x="8" y="5" width="2" height="11" fill="#fde047"/><path d="M9 5C7.5 2.8 5.2 2.6 5.2 4.4 5.2 5.6 7.2 5.8 9 5zM9 5c1.5-2.2 3.8-2.4 3.8-.6C12.8 5.6 10.8 5.8 9 5z" fill="#fde047"/></svg> 天气寒冷，各位请注意保暖！</span>
@@ -120,7 +120,6 @@
   <div class="tabs" role="tablist">
     <button type="button" class="tab active" data-panel="panelQuality">质检取数</button>
     <button type="button" class="tab" data-panel="panelClaim">数据领取</button>
-    <button type="button" class="tab" data-panel="panelMore">更多功能</button>
   </div>
   <div id="noticeModal" hidden>
     <div class="notice-box">
@@ -254,24 +253,6 @@
       <button id="claimConfirmBtn" class="primary" type="button">确认领取</button>
       <button id="claimCancelBtn" type="button">取消</button>
     </div>
-  </div>
-  </section>
-
-  <section id="panelMore" class="panel" hidden>
-  <div class="sec">无素材数据排查</div>
-  <div class="hint" style="margin:4px 0;">仅核对「质检中」的数据：逐条检查照片 / 点云 / 视频素材是否已挂载，素材为空的会列在下面。</div>
-  <div class="row">
-    <button id="probeBtn" class="primary" type="button">开始排查</button>
-    <span id="probeMsg" class="hint"></span>
-  </div>
-  <div id="probeSummary" class="pad" style="margin-top:8px;"></div>
-  <div id="probeResult" hidden>
-    <div class="row" style="margin-top:6px;">
-      <button id="probeCopy" type="button">复制名称</button>
-      <button id="probeCsv" type="button">导出 CSV</button>
-      <span id="probeCopyMsg" class="hint"></span>
-    </div>
-    <div id="probeTable" class="pad"></div>
   </div>
   </section>
 
