@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.8.3圣诞特别版";
+  const VERSION = "2.8.4圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -935,37 +935,58 @@
     $("claimRefresh").disabled = true;
     try {
       claimSetMsg("正在拉取" + info.name + "中间扩散数据…");
-      const r = await fetchClaimItems(token, p.type, p.scope, p.count, CLAIM_COUNTS[p.type] ?? p.available);
-      if (!r.items.length) {
-        throw new Error(`未凑到${info.name}可领取的数据，已取消（未提交）`);
+      let got = 0, passed = 0, after = null, guard = 0;
+      const names = [];
+      const targetCount = Math.min(p.count, Number(p.available) || p.count);
+      while (got < targetCount && guard < 20) {
+        guard++;
+        let total = await queryClaimTotal(token, p.type, p.scope);
+        CLAIM_COUNTS[p.type] = total;
+        renderClaimCounts();
+        if (total <= 0) break;
+        const needNow = targetCount - got;
+        const r = await fetchClaimItems(token, p.type, p.scope, Math.min(needNow, total), total);
+        if (!r.items.length) break;
+        if (passed === 0) {
+          if (r.range && !r.range.whole) {
+            claimSetMsg(`已从库存中间点（第 ${r.range.center + 1} 条）向两侧选取，准备提交 ${r.items.length} 条；`);
+          }
+          if (r.range && r.range.whole) {
+            claimSetMsg(`库存少于申请数量，按当前实际剩余领取 ${r.items.length} 条；`);
+          }
+        } else {
+          claimSetMsg(`检测到仍有剩余数据，继续补领 ${r.items.length} 条…`);
+        }
+        const res = await submitClaim(token, r.items.map(x => x.id));
+        passed += res.done;
+        r.items.forEach(x => { if (x.name) names.push(x.name); });
+        try { after = await queryClaimTotal(token, p.type, p.scope); } catch (e) { after = null; }
+        let delta = res.done;
+        if (after != null) {
+          delta = Math.max(0, Math.min(res.done, total - after));
+          CLAIM_COUNTS[p.type] = after;
+          renderClaimCounts();
+        }
+        if (delta <= 0) break;
+        got += delta;
+        if (got >= targetCount) break;
+        if (after != null && after <= 0) break;
+        await sleep(400);
       }
-      const claimed = r.items;
-      if (r.range && !r.range.whole) {
-        claimSetMsg(`已从库存中间点（第 ${r.range.center + 1} 条）向两侧选取，准备提交 ${claimed.length} 条；`);
-      }
-      if (r.range && r.range.whole) {
-        claimSetMsg(`库存少于申请数量，按当前实际剩余领取 ${claimed.length} 条；`);
-      }
-      if (claimed.length < p.count) {
-        claimSetMsg(`当前只凑到 ${claimed.length} 条${info.name}，将按实际数量提交；`);
-      }
-      const res = await submitClaim(token, claimed.map(x => x.id));
-      CLAIM_LAST_NAMES = claimed.map(x => x.name).filter(Boolean);
+      CLAIM_LAST_NAMES = names;
       if (CLAIM_LAST_NAMES.length) {
         $("claimCopyRow").hidden = false;
         $("claimCopyNames").textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
         $("claimCopyMsg").textContent = "";
       }
-      let after = null;
-      try { after = await queryClaimTotal(token, p.type, p.scope); } catch (e) {}
-      if (after != null) { CLAIM_COUNTS[p.type] = after; renderClaimCounts(); }
+      if (got <= 0) throw new Error(`未领取到${info.name}数据，已取消（未提交成功）`);
       try {
         const other = p.type === "driving" ? "parking" : "driving";
         CLAIM_COUNTS[other] = await queryClaimTotal(token, other, p.scope);
         renderClaimCounts();
       } catch (e) {}
       $("claimPoolInfo").textContent = `${info.name}可用 ${after != null ? after : (CLAIM_COUNTS[p.type] == null ? "--" : CLAIM_COUNTS[p.type])} 条`;
-      claimSetMsg(`已领取 ${res.done} 条${info.name}（${res.batches} 批）✓` + (after != null ? `，${info.name}剩余 ${after} 条` : ""), "ok");
+      claimSetMsg(`已领取 ${got} 条${info.name}✓` + (after != null ? `，${info.name}剩余 ${after} 条` : "") + (passed > got ? `（已提交 ${passed} 条）` : ""), "ok");
       resetClaimConfirm();
     } catch (e) {
       claimSetMsg("领取失败：" + (e && e.message ? e.message : e), "err");
@@ -1023,7 +1044,19 @@
         }
         const names = r.items.map(x => x.name).filter(Boolean);
         const res = await submitClaim(token, r.items.map(x => x.id));
-        accumulated += res.done;
+        let after = null;
+        try { after = await queryClaimTotal(token, type, scope); } catch (e) {}
+        let delta = res.done;
+        if (after != null) {
+          delta = Math.max(0, Math.min(res.done, total - after));
+          CLAIM_COUNTS[type] = after; renderClaimCounts();
+        }
+        if (delta <= 0) {
+          claimAutoSetMsg(`本轮提交后库存未扣除，0.5 秒后自动重试…（已累计 ${accumulated}/${target}）`);
+          await sleep(500);
+          continue;
+        }
+        accumulated += delta;
         round++;
         CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(names);
 
@@ -1033,16 +1066,18 @@
           $("claimCopyMsg").textContent = "";
         }
 
-        let after = null;
-        try { after = await queryClaimTotal(token, type, scope); } catch (e) {}
-        if (after != null) { CLAIM_COUNTS[type] = after; renderClaimCounts(); }
-        claimAutoSetMsg(`第 ${round} 轮领取 ${res.done} 条，累计 ${accumulated}/${target}${after != null ? `，剩余 ${after}` : ""}`, "ok");
+        claimAutoSetMsg(`第 ${round} 轮领取 ${delta} 条，累计 ${accumulated}/${target}${after != null ? `，剩余 ${after}` : ""}`, "ok");
 
         if (accumulated >= target) {
           claimAutoSetMsg(`已达到目标 ${target} 条，自动停止 ✓`, "ok");
           break;
         }
         if (CLAIM_AUTO_STOP) break;
+        // 后端可能只扣除了提交数量的一部分：还有剩余就立即补领，不空等
+        if (after != null && after > 0) {
+          await sleep(400);
+          continue;
+        }
         await sleep(1500);
       }
       if (CLAIM_AUTO_STOP) claimAutoSetMsg(`已手动停止，本次累计领取 ${accumulated} 条`, "");
