@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.3圣诞特别版";
+  const VERSION = "3.0.4圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1173,8 +1173,8 @@
         renderClaimCounts();
       } catch (e) {}
       $("claimPoolInfo").textContent = `${info.name}可用 ${after != null ? after : (CLAIM_COUNTS[p.type] == null ? "--" : CLAIM_COUNTS[p.type])} 条`;
-      const clampTip = p.requested > got ? `（申请 ${p.requested} 条，受库存或账号上限按实领 ${got}）` : "";
-      const mineTip = p.mineTotal != null ? `；领后账号合计约 ${p.mineTotal + got} 条（以台账为准，硬顶 ${p.cap}）` : "";
+      const clampTip = p.requested > got ? `（申请 ${p.requested} 条，受库存${p.cap > 0 ? "或账号硬上限" : ""}按实领 ${got}）` : "";
+      const mineTip = p.mineTotal != null ? `；领后账号合计约 ${p.mineTotal + got} 条（以台账为准${p.cap > 0 ? `，硬顶 ${p.cap}` : "，未设硬上限"}）` : "";
       claimSetMsg(`已领取 ${got} 条${info.name}✓` + (after != null ? `，${info.name}剩余 ${after} 条` : "") + (passed > got ? `（已提交 ${passed} 条）` : "") + clampTip + mineTip, "ok");
       resetClaimConfirm();
     } catch (e) {
@@ -1278,14 +1278,15 @@
           claimAutoSetMsg(`账号合计约 ${est} 条（行车${dMine}/泊车${pMine}${inflight > 0 ? `，在途${inflight}` : ""}），已到目标 ${high}，自动补领停止 ✓`, "ok");
           break;
         }
-        const room = Math.floor(cap - est);
-        if (room < 1) {
+        // cap=0 表示不设硬上限：可领空间视为无限，仅受每批数量与当前库存约束
+        const room = cap > 0 ? Math.floor(cap - est) : Infinity;
+        if (cap > 0 && room < 1) {
           CLAIM_BG.endReason = "reached";
           claimAutoSetMsg(`账号预估合计约 ${est} 条，已到硬上限 ${cap}，自动补领停止`, "ok");
           break;
         }
         const want = Math.min(batch, room);
-        claimAutoSetMsg(`合计 ${mine}${inflight > 0 ? `（在途${inflight}，预估${est}）` : ""} 低于目标 ${high}，按${info.name}库存补领，本轮最多 ${want} 条（硬顶 ${cap}）…`);
+        claimAutoSetMsg(`合计 ${mine}${inflight > 0 ? `（在途${inflight}，预估${est}）` : ""} 低于目标 ${high}，按${info.name}库存补领，本轮最多 ${want} 条${cap > 0 ? `（硬顶 ${cap}）` : "（未设硬上限）"}…`);
 
         const total = await queryClaimTotal(token, type, scope);
         CLAIM_COUNTS[type] = total;
@@ -1337,7 +1338,7 @@
           $("claimCopyMsg").textContent = "";
         }
 
-        claimAutoSetMsg(`第 ${round} 轮领取 ${delta} 条，账号合计 ${mine}${inflight > 0 ? `+在途${inflight}` : ""}（预估 ${mine + inflight}/${high}，硬顶 ${cap}），本次累计 ${accumulated}`, "ok");
+        claimAutoSetMsg(`第 ${round} 轮领取 ${delta} 条，账号合计 ${mine}${inflight > 0 ? `+在途${inflight}` : ""}（预估 ${mine + inflight}/${high}${cap > 0 ? `，硬顶 ${cap}` : ""}），本次累计 ${accumulated}`, "ok");
 
         if (CLAIM_AUTO_STOP) { CLAIM_BG.endReason = "stopped"; break; }
         // 后端可能只扣除了提交数量的一部分：还有剩余就立即补领，不空等
@@ -1372,13 +1373,14 @@
     const high = parseInt($("guardHigh").value, 10);
     const batch = parseInt($("guardBatch").value, 10);
     const intervalSec = parseInt($("guardInterval").value, 10);
-    const cap = parseInt($("guardCap").value, 10);
+    const capParsed = parseInt($("guardCap").value, 10);
+    // 硬上限：显式正数才封顶；0 / 留空 / 非法值一律视为不限制
+    const cap = Number.isFinite(capParsed) && capParsed > 0 ? capParsed : 0;
     if (!(high > 0)) return { error: "目标水位必须是正整数" };
     if (!(batch > 0)) return { error: "每批数量必须是正整数" };
     if (!(intervalSec >= 10)) return { error: "检查间隔至少 10 秒" };
-    if (!(cap > 0)) return { error: "硬上限必须是正整数" };
     if (high <= batch) return { error: "目标水位需大于每批数量（触发线 = 目标水位 − 每批数量）" };
-    if (cap < high) return { error: "硬上限不能低于目标水位（否则永远补不到目标）" };
+    if (cap > 0 && cap < high) return { error: "硬上限不能低于目标水位（否则永远补不到目标）；如不需要硬上限请填 0" };
     return { token, cfg: { mode: "guard", high, batch, intervalSec, cap, type: CLAIM_TYPE, scope: claimScopeVal() } };
   }
   // 本人某分类「质检中（qualityStatus=1）」数量；taskTypeCode 必须传单值字符串（数组会 500）
@@ -1396,17 +1398,19 @@
     });
     return Number((j.data || {}).total) || 0;
   }
-  // 领取保护阈值：与水位守护共用「目标水位 high / 硬上限 cap」输入；默认目标 300、硬顶 380
-  // （350–380 作为台账延迟与在途领取的缓冲带，避免卡着 350 反复裁剪）。
+  // 领取阈值：目标水位 high（默认 300）；硬上限 cap 默认 0 = 不封顶。
+  // 仅当用户在「硬上限」显式填写正数时才按 cap 裁剪（建议预留台账延迟/在途缓冲）。
   function claimLimits() {
-    const read = (id, dft) => {
+    const readPositive = (id, dft) => {
       const el = $(id);
       const v = el ? parseInt(el.value, 10) : NaN;
       return Number.isFinite(v) && v > 0 ? v : dft;
     };
-    const high = read("guardHigh", 300);
-    let cap = read("guardCap", 380);
-    if (cap < high) cap = high; // 领取侧兜底，避免可领空间为负
+    const high = readPositive("guardHigh", 300);
+    const capEl = $("guardCap");
+    const capRaw = capEl ? parseInt(capEl.value, 10) : NaN;
+    let cap = Number.isFinite(capRaw) && capRaw > 0 ? capRaw : 0; // 0/留空 = 不设硬上限
+    if (cap > 0 && cap < high) cap = high; // 封顶时兜底，避免可领空间为负
     return { high, cap };
   }
   // 本人行车 + 泊车「质检中」合计
@@ -1463,7 +1467,7 @@
     $("claimRefresh").disabled = true;
     setClaimControlsDisabled(true);
 
-    const cap = Number(cfg.cap) > 0 ? Number(cfg.cap) : cfg.high + 50;
+    const cap = Number(cfg.cap) > 0 ? Number(cfg.cap) : 0; // 0 = 不设硬上限，仅按每批数量补领
     const fillType = CLAIM_TYPES[cfg.type] ? cfg.type : "driving";
     const fillInfo = CLAIM_TYPES[fillType];
     // inflight：已提交但合计台账尚未反映的“在途”数量，防止到账延迟时重复领导致超上限
@@ -1498,13 +1502,14 @@
         parts.push(`行车${dMine}/泊车${pMine}，合计${totalMine}${inflight > 0 ? `（在途${inflight}）` : ""}`);
 
         if (est <= low) {
-          // 硬上限裁剪：按最保守估计，本批提交后合计也不超过 cap
-          const want = Math.min(cfg.batch, cap - est);
-          if (want < 1) {
+          // 硬上限裁剪（cap=0 时不封顶）：按最保守估计，本批提交后合计也不超过 cap
+          const room = cap > 0 ? Math.floor(cap - est) : Infinity;
+          const want = Math.min(cfg.batch, room);
+          if (cap > 0 && want < 1) {
             parts.push(`预估约${est}条/达上限${cap}`);
             guardSetMsg(`合计预估约 ${est} 条，已达硬上限 ${cap}，本轮不再补领（累计补领 ${totalFilled}）`, "");
           } else {
-            guardSetMsg(`合计余量 ${totalMine}${inflight > 0 ? `（另有在途${inflight}）` : ""} ≤ 触发线 ${low}，按上方选中的${fillInfo.name}补领 ${want} 条（硬上限 ${cap}）…`, "");
+            guardSetMsg(`合计余量 ${totalMine}${inflight > 0 ? `（另有在途${inflight}）` : ""} ≤ 触发线 ${low}，按上方选中的${fillInfo.name}补领 ${want} 条${cap > 0 ? `（硬上限 ${cap}）` : ""}…`, "");
             try {
               const up = await guardTopUp(token, fillType, cfg.scope, want);
               if (up.submitted > 0) {
@@ -1584,12 +1589,12 @@
         return;
       }
       if (mine.total >= high) {
-        claimSetMsg(`当前行车${mine.driving}/泊车${mine.parking}，合计 ${mine.total} 条已达目标 ${high}，不再领取；如确需多领，可在下方水位参数调高目标水位或硬上限后再试。`, "err");
+        claimSetMsg(`当前行车${mine.driving}/泊车${mine.parking}，合计 ${mine.total} 条已达目标水位 ${high}，手动领取被拦截；如确需继续领取，请在下方调高「目标水位」后再试（硬上限已默认不限制）。`, "err");
         return;
       }
-      const room = Math.floor(cap - mine.total);
-      if (room < 1) {
-        claimSetMsg(`账号合计 ${mine.total} 条已达硬上限 ${cap}，不能再领。`, "err");
+      const room = cap > 0 ? Math.floor(cap - mine.total) : Infinity;
+      if (cap > 0 && room < 1) {
+        claimSetMsg(`账号合计 ${mine.total} 条已达硬上限 ${cap}，不能再领；如需放开可把硬上限改为 0。`, "err");
         return;
       }
       const total = await queryClaimTotal(token, type, scope);
@@ -1598,7 +1603,7 @@
       $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
       if (total <= 0) { claimSetMsg(`${info.name}当前没有可领取的数据`, "err"); return; }
       const effectiveCount = Math.min(n, room, total);
-      if (effectiveCount < 1) { claimSetMsg("按账号上限与当前库存裁剪后，本次可领数量为 0，未提交。", "err"); return; }
+      if (effectiveCount < 1) { claimSetMsg("当前可领取数量为 0（库存不足或触发硬上限），未提交。", "err"); return; }
       CLAIM_PENDING = {
         type, scope, count: effectiveCount, requested: n, available: total,
         mineTotal: mine.total, cap
@@ -1807,7 +1812,7 @@
         if (tb) tb.click();
       }
       if (cfg.high) $("guardHigh").value = String(cfg.high);
-      if (cfg.cap) $("guardCap").value = String(cfg.cap);
+      if (cfg.cap != null) $("guardCap").value = String(cfg.cap);
       if (isGuard) {
         if (cfg.batch) $("guardBatch").value = String(cfg.batch);
         if (cfg.intervalSec) $("guardInterval").value = String(cfg.intervalSec);
@@ -1829,22 +1834,38 @@
     }
     // 水位守护参数记忆
     try {
+      const CAP_MIG_KEY = "sacp_cap_unlimited_v304";
       const saved = JSON.parse(localStorage.getItem(GUARD_CFG_KEY) || "null");
       if (saved) {
         if (saved.high) $("guardHigh").value = String(saved.high);
         if (saved.batch) $("guardBatch").value = String(saved.batch);
         if (saved.intervalSec) $("guardInterval").value = String(saved.intervalSec);
-        if (saved.cap) $("guardCap").value = String(saved.cap);
+        if (saved.cap != null) $("guardCap").value = String(saved.cap);
+      }
+      // 3.0.4：按需求一次性解除旧硬上限（旧默认 350/380 及已保存的正数 cap），0 = 不封顶。
+      // 仅自动迁移一次；之后用户手动填写的正数会被正常保留。
+      let capMigrated = false;
+      try { capMigrated = localStorage.getItem(CAP_MIG_KEY) === "1"; } catch (e) {}
+      if (!capMigrated) {
+        $("guardCap").value = "0";
+        const migratedCfg = Object.assign(
+          { high: 300, batch: 200, intervalSec: 60 },
+          saved || {},
+          { cap: 0 }
+        );
+        localStorage.setItem(GUARD_CFG_KEY, JSON.stringify(migratedCfg));
+        try { localStorage.setItem(CAP_MIG_KEY, "1"); } catch (e) {}
       }
       ["guardHigh", "guardBatch", "guardInterval", "guardCap"].forEach(id => {
         const el = $(id);
         if (el) el.addEventListener("change", () => {
           try {
+            const capParsed = parseInt($("guardCap").value, 10);
             localStorage.setItem(GUARD_CFG_KEY, JSON.stringify({
               high: parseInt($("guardHigh").value, 10) || 300,
               batch: parseInt($("guardBatch").value, 10) || 200,
               intervalSec: parseInt($("guardInterval").value, 10) || 60,
-              cap: parseInt($("guardCap").value, 10) || 380
+              cap: Number.isFinite(capParsed) && capParsed > 0 ? capParsed : 0
             }));
           } catch (e) {}
         });
