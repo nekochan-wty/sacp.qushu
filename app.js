@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.11圣诞特别版";
+  const VERSION = "3.0.12圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -886,7 +886,7 @@
     ["claimAutoStop", "claimGuardStop"].forEach(id => { const b = $(id); if (b) b.disabled = !running; });
   }
   function setClaimControlsDisabled(disabled) {
-    ["claimCount", "guardHigh", "guardBatch", "guardInterval", "guardCap", "claimAutoTarget", "claimAutoAmount"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
+    ["claimCount", "guardHigh", "guardBatch", "guardInterval", "guardCap", "claimAutoTarget"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
     document.querySelectorAll("#claimTypeBox .claim-type, #claimScopeBox input[name='claimScope'], #claimPresets .claim-preset, input[name='claimAutoGoal']")
       .forEach(el => { el.disabled = disabled; });
     // 运行结束恢复时，按当前口径重新禁用另一组输入
@@ -1068,6 +1068,7 @@
     $("claimCount").value = String(n);
     syncClaimPresets();
     resetClaimConfirm();
+    try { if (autoGoalValue() === "amount") saveAutoGoalPref(); } catch (e) {}
   }
   function fallbackCopyText(text) {
     const ta = document.createElement("textarea");
@@ -1203,16 +1204,16 @@
   }
   function syncAutoGoalUI() {
     const goal = autoGoalValue();
-    const t = $("claimAutoTarget"), a = $("claimAutoAmount");
+    const t = $("claimAutoTarget");
     if (t) t.disabled = goal !== "target";
-    if (a) a.disabled = goal !== "amount";
+    // v3.0.12：按条数模式不再有独立输入框，总条数与手动共用 #claimCount，这里只切换启动按钮文案。
     const startBtn = $("claimAutoStart");
     if (startBtn) startBtn.textContent = goal === "amount" ? "开始按条数领取" : "开始补到目标";
   }
   function saveAutoGoalPref() {
     try {
-      const amountEl = $("claimAutoAmount");
-      const amount = amountEl ? parseInt(amountEl.value, 10) : NaN;
+      const countEl = $("claimCount");
+      const amount = countEl ? parseInt(countEl.value, 10) : NaN;
       localStorage.setItem(AUTO_GOAL_KEY, JSON.stringify({
         goal: autoGoalValue(),
         amount: Number.isFinite(amount) && amount > 0 ? amount : 200
@@ -1226,10 +1227,11 @@
     if (!token) return { error: "请先粘贴或自动获取 TOKEN" };
     const lim = claimLimits(); // high 与「自动水位」共用；cap=0 不封顶
     const goal = autoGoalValue();
-    const amountEl = $("claimAutoAmount");
-    const amount = amountEl ? parseInt(amountEl.value, 10) : NaN;
-    if (goal === "amount" && !(amount > 0)) return { error: "按条数领取时，请填写正整数的领取总数" };
-    // count=每批提交基准（接口单批上限内），target 为进度分母；二者也兼容旧扩展壳协议（要求正数）。
+    // v3.0.12：按条数总目标与手动「直接领取」共用 #claimCount；count 仍是每轮提交基准（接口单批上限内）。
+    const countEl = $("claimCount");
+    const amount = countEl ? parseInt(countEl.value, 10) : NaN;
+    if (goal === "amount" && !(amount > 0)) return { error: "按条数领取时，请在上方填写正整数的领取条数" };
+    // count=每轮提交基准（固定 200），target 为进度分母；字段保留以兼容旧扩展壳协议（要求正数）。
     return {
       token,
       cfg: {
@@ -1849,6 +1851,7 @@
   $("claimCount").addEventListener("input", () => {
     syncClaimPresets();
     resetClaimConfirm();
+    try { if (autoGoalValue() === "amount") saveAutoGoalPref(); } catch (e) {}
   });
   const claimAutoCb = $("claimAuto");
   if (claimAutoCb) {
@@ -1979,8 +1982,9 @@
         const grb = document.querySelector(`input[name="claimAutoGoal"][value="${cfg.goal}"]`);
         if (grb) grb.checked = true;
         if (cfg.goal === "amount" && cfg.amount) {
-          const aa0 = $("claimAutoAmount");
-          if (aa0) aa0.value = String(cfg.amount);
+          // v3.0.12：按条数总目标回填到与手动共用的 #claimCount（覆盖前面的每轮 count=200 显示值）
+          const cc0 = $("claimCount");
+          if (cc0) { cc0.value = String(cfg.amount); syncClaimPresets(); }
         }
         try { syncAutoGoalUI(); } catch (e) {}
       }
@@ -2064,13 +2068,15 @@
           const rb = document.querySelector(`input[name="claimAutoGoal"][value="${goalPref.goal}"]`);
           if (rb) rb.checked = true;
         }
-        if (goalPref.amount) { const aa = $("claimAutoAmount"); if (aa) aa.value = String(goalPref.amount); }
+        // v3.0.12：旧版独立“按本次条数”输入迁移到与手动共用的 #claimCount（仅条数模式覆盖，避免影响目标模式下的手动数量）
+        if (goalPref.goal === "amount" && goalPref.amount) {
+          const cc0 = $("claimCount");
+          if (cc0) { cc0.value = String(goalPref.amount); syncClaimPresets(); }
+        }
       }
       document.querySelectorAll("input[name='claimAutoGoal']").forEach(rb => {
         rb.addEventListener("change", () => { syncAutoGoalUI(); saveAutoGoalPref(); });
       });
-      const amountEl = $("claimAutoAmount");
-      if (amountEl) amountEl.addEventListener("change", saveAutoGoalPref);
       syncAutoGoalUI();
     } catch (e) {}
     if (CLAIM_BG.isBgTab) {
