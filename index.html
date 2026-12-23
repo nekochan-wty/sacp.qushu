@@ -84,6 +84,16 @@
   @keyframes snowBg { 0% { transform: translate3d(0, -20px, 0) rotate(0deg); opacity: 0; } 10% { opacity: .9; } 90% { opacity: .85; } 100% { transform: translate3d(var(--sway, 12px), 110vh, 0) rotate(180deg); opacity: 0; } }
   .snow-trail { position: fixed; pointer-events: none; z-index: 9998; font-size: 13px; color: #bfdbfe; text-shadow: 0 0 5px #fff, 0 0 2px #fff; animation: snowTrail 1.1s ease-out forwards; }
   @keyframes snowTrail { from { opacity: .95; transform: translate(-50%, -50%) translateX(0) scale(.85) rotate(0deg); } to { opacity: 0; transform: translate(-50%, 20px) translateX(var(--drift, 0px)) scale(.55) rotate(24deg); } }
+  /* QQ 弹弹：弹性过渡 + 悬浮轻微上浮，点击回弹 */
+  .tab, .claim-type, .claim-preset, button, .notice-box {
+    transition: transform .32s cubic-bezier(.34,1.56,.64,1), background .2s ease, border-color .2s ease, box-shadow .2s ease, filter .2s ease, color .2s ease;
+  }
+  .tab:hover, .claim-type:hover, .claim-preset:hover { transform: translateY(-2px) scale(1.03); }
+  button:not(:disabled):hover { transform: translateY(-1px) scale(1.02); }
+  .tab:active, .claim-type:active, .claim-preset:active, button:not(:disabled):active { transform: scale(.96); }
+  @keyframes jellyPop { 0% { transform: scale(.92); } 55% { transform: scale(1.04); } 75% { transform: scale(.98); } 100% { transform: scale(1); } }
+  .tab, .claim-type { animation: jellyPop .45s cubic-bezier(.34,1.56,.64,1); }
+  .claim-type.active { transform: scale(1.02); }
 </style>
 </head>
 <body>
@@ -99,7 +109,7 @@
         <circle cx="15" cy="15.5" r="1.2" fill="#fff7ed"/>
         <circle cx="12" cy="17.5" r="1.1" fill="#fde047"/>
       </svg>
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.8.4圣诞特别版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v2.8.5圣诞特别版</span></h1>
     </div>
     <div class="hdr-right">
       <span id="weatherTip"><svg class="gift-svg" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="14" height="9" rx="1.5" fill="#c62828"/><rect x="1" y="5" width="16" height="3" rx="1" fill="#b91c1c"/><rect x="8" y="5" width="2" height="11" fill="#fde047"/><path d="M9 5C7.5 2.8 5.2 2.6 5.2 4.4 5.2 5.6 7.2 5.8 9 5zM9 5c1.5-2.2 3.8-2.4 3.8-.6C12.8 5.6 10.8 5.8 9 5z" fill="#fde047"/></svg> 天气寒冷，各位请注意保暖！</span>
