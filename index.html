@@ -289,14 +289,14 @@
   </section>
 
   <script>
-  // 给脚本加时间戳，避免浏览器缓存旧版 app.js / xlsx-lite.js
+  // 脚本用固定版本号走浏览器缓存：首次下载后第二次本地命中；发版时 bump 版本号刷新缓存
   (function () {
-    var t = Date.now();
+    var v = "301";
     var s1 = document.createElement("script");
-    s1.src = "xlsx-lite.js?_t=" + t;
+    s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
       var s2 = document.createElement("script");
-      s2.src = "app.js?_t=" + t;
+      s2.src = "app.js?v=" + v;
       document.body.appendChild(s2);
     };
     document.body.appendChild(s1);
