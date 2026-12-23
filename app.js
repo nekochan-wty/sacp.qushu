@@ -1442,8 +1442,11 @@
       if (cfg.count) { $("claimCount").value = String(cfg.count); syncClaimPresets(); }
       if (cfg.target) $("claimTarget").value = String(cfg.target);
     } catch (e) {}
+    // 等启动流程回填 / 自动获取 TOKEN（最多约 15s），避免抢跑误报无 TOKEN
+    let bootTok = getToken();
+    for (let i = 0; i < 25 && !bootTok; i++) { await sleep(600); bootTok = getToken(); }
     // 若标签打开后立刻被请求停止，runAutoClaim 启动后的首次心跳会拿到停止标志
-    setTimeout(() => { runAutoClaim(); }, 600);
+    setTimeout(() => { runAutoClaim(); }, 300);
   }
   async function bgInit() {
     const bgCb = $("claimBgMode");
@@ -1656,13 +1659,14 @@
   (async () => {
     const cfgSrc = await loadConfig();
     applyConfigUI(cfgSrc);
-    let savedTok = "";
-    try { const r = await extSend("sacp-saved-token"); savedTok = (r && r.token) || ""; } catch (e) {}
-    $("token").value = savedTok || DEFAULT_TOKEN;
     const td = fmtDay(new Date());
     $("pullDate").value = td;
     $("ledgerDate").value = td;
+    // 挂机勾选 / 状态镜像 / 后台标签引导先就绪，不被 TOKEN 获取阻塞
+    bgInit().catch(() => {});
+    let savedTok = "";
+    try { const r = await extSend("sacp-saved-token"); savedTok = (r && r.token) || ""; } catch (e) {}
+    $("token").value = savedTok || DEFAULT_TOKEN;
     if (await autoGetToken(false)) refreshClaimCounts(true);
-    await bgInit();
   })();
 })();
