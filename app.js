@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.9圣诞特别版";
+  const VERSION = "3.0.10圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -861,12 +861,15 @@
     el.className = cls || "hint";
   }
   function claimAutoSetMsg(text, cls) {
+    const msgText = text || "";
+    const msgCls = cls || "hint";
     const el = $("claimAutoMsg");
     if (el) {
-      el.textContent = text || "";
-      el.className = cls || "hint";
+      // 文本/样式没变就不碰 DOM，避免等待期同文案高频重排造成视觉抖动
+      if (el.textContent !== msgText) el.textContent = msgText;
+      if (el.className !== msgCls) el.className = msgCls;
     }
-    bgSync({ msg: text || "", cls: cls || "" });
+    bgSync({ msg: msgText, cls: msgCls });
   }
   function guardSetMsg(text, cls) {
     const el = $("claimGuardMsg");
@@ -1290,6 +1293,8 @@
     let accumulated = 0;
     let round = 0;
     let stale = 0;
+    let waiting = false;   // v3.0.10：无货/延迟等待态，避免循环顶部“尝试中”文案反复覆盖等待提示
+    let waitSince = 0;     // 连续等待起点，提示按秒低频变化，而不是轮次数字每 0.5s 跳
     let inflight = 0;   // 已提交但本人合计台账尚未反映的“在途”数量，防止到账延迟时重复领
     let lastMine = null;
     let planned = null; // 预计补领空间，仅用于进度分母 / 通知展示
@@ -1342,7 +1347,7 @@
             break;
           }
           want = Math.min(batch, remain);
-          claimAutoSetMsg(goal === "amount"
+          if (!waiting) claimAutoSetMsg(goal === "amount"
             ? `按条数领取：已领 ${accumulated}/${totalWanted} 条，本轮按${info.name}库存最多领 ${want} 条…`
             : `起始 ${baseMine} → 目标 ${high}：已补 ${accumulated}/${totalWanted} 条，本轮按${info.name}库存最多领 ${want} 条…`);
         } else {
@@ -1381,7 +1386,7 @@
               break;
             }
             want = Math.min(batch, room, remain);
-            claimAutoSetMsg(`按条数领取：本次已领 ${accumulated}/${amount} 条，本轮按${info.name}库存最多领 ${want} 条（硬顶 ${cap}）…`);
+            if (!waiting) claimAutoSetMsg(`按条数领取：本次已领 ${accumulated}/${amount} 条，本轮按${info.name}库存最多领 ${want} 条（硬顶 ${cap}）…`);
           } else {
             if (est >= high) {
               CLAIM_BG.endReason = "reached";
@@ -1395,7 +1400,7 @@
               break;
             }
             want = Math.min(batch, room, gap);
-            claimAutoSetMsg(`合计 ${mine}${inflight > 0 ? `（在途${inflight}，预估${est}）` : ""} 低于目标 ${high}（还差约 ${gap} 条），按${info.name}库存补领，本轮最多 ${want} 条（硬顶 ${cap}）…`);
+            if (!waiting) claimAutoSetMsg(`合计 ${mine}${inflight > 0 ? `（在途${inflight}，预估${est}）` : ""} 低于目标 ${high}（还差约 ${gap} 条），按${info.name}库存补领，本轮最多 ${want} 条（硬顶 ${cap}）…`);
           }
         }
         if (want < 1) {
@@ -1413,7 +1418,9 @@
         $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
         if (total <= 0) {
           stale++;
-          claimAutoSetMsg(`${info.name}暂无可领取数据，0.5 秒后继续等待重试（第 ${stale} 轮，${progressCtx}）；不会自动停止，可点「停止」结束。`);
+          if (!waiting) { waiting = true; waitSince = Date.now(); }
+          const waitSec = Math.floor((Date.now() - waitSince) / 1000);
+          claimAutoSetMsg(`${info.name}暂无可领取数据，持续等待中 ${waitSec}s（${progressCtx}）；来货立即重试，不会自动停止，可点「停止」结束。`);
           await sleep(500);
           continue;
         }
@@ -1422,7 +1429,9 @@
         const r = await fetchClaimItems(token, type, scope, effective, total);
         if (!r.items.length) {
           stale++;
-          claimAutoSetMsg(`本轮未凑到${info.name}可领取数据，0.5 秒后继续重试（第 ${stale} 轮，累计 ${accumulated}）；不会自动停止，可手动结束。`);
+          if (!waiting) { waiting = true; waitSince = Date.now(); }
+          const waitSec = Math.floor((Date.now() - waitSince) / 1000);
+          claimAutoSetMsg(`本轮暂未凑到${info.name}可领取数据，持续等待中 ${waitSec}s（${progressCtx}）；不会自动停止，可点「停止」结束。`);
           await sleep(500);
           continue;
         }
@@ -1437,11 +1446,15 @@
         }
         if (delta <= 0) {
           stale++;
-          claimAutoSetMsg(`本轮提交后库存暂未扣除（后端延迟或数据被抢），0.5 秒后继续重试（第 ${stale} 轮，累计 ${accumulated}）；不会自动停止，可手动结束。`);
+          if (!waiting) { waiting = true; waitSince = Date.now(); }
+          const waitSec = Math.floor((Date.now() - waitSince) / 1000);
+          claimAutoSetMsg(`提交后库存暂未扣除（后端延迟或数据被抢），持续等待中 ${waitSec}s（${progressCtx}）；不会自动停止，可点「停止」结束。`);
           await sleep(500);
           continue;
         }
         stale = 0;
+        waiting = false;
+        waitSince = 0;
         accumulated += delta;
         inflight += delta;
         round++;
