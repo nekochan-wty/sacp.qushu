@@ -43,6 +43,8 @@
   button { border: 0; border-radius: 6px; padding: 6px 12px; font-size: 13px; cursor: pointer; background: #e8eaed; color: #1f2329; }
   button:hover { filter: brightness(0.96); }
   button:disabled { opacity: .5; cursor: not-allowed; }
+  .spinner { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border: 2px solid rgba(31,35,41,.25); border-top-color: #1f2329; border-radius: 50%; vertical-align: -1px; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   button.primary { background: linear-gradient(135deg, #c62828, #a51f18); color: #fff; box-shadow: 0 3px 10px rgba(198,40,40,.25); }
   .row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
   .hint { color: #8a8f99; font-size: 12px; }
