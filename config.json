@@ -60,11 +60,11 @@
     "qualityUserName": 10,
     "qualityStatusDesc": 9
   },
-  "latestVersion": "2.8.3圣诞特别版",
-  "notice": "【2.8.3圣诞特别版】目前数据领取已完善，后续有bug请及时与天猫精灵联系，这个家没你不行。",
+  "latestVersion": "2.8.4圣诞特别版",
+  "notice": "【2.8.4圣诞特别版】目前数据领取已完善，后续有bug请及时与天猫精灵联系，这个家没你不行。",
   "changelog": [
     {
-      "version": "2.8.3圣诞特别版",
+      "version": "2.8.4圣诞特别版",
       "text": "数据领取体验优化与问题修复。"
     },
     {
