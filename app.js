@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "2.8.1圣诞特别版";
+  const VERSION = "2.8.2圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1093,6 +1093,23 @@
   });
   $("claimUnlock").addEventListener("click", unlockClaimAuto);
   $("claimAutoStart").addEventListener("click", runAutoClaim);
+  function setClaimAutoBoxVisible(show) {
+    const box = $("claimAutoBox");
+    const hint = $("claimAutoHint");
+    if (box) box.hidden = !show;
+    if (hint) hint.textContent = show ? "按 F8 收起自动领取" : "按 F8 打开自动领取";
+  }
+  function toggleClaimAutoBox() {
+    const box = $("claimAutoBox");
+    if (!box) return;
+    setClaimAutoBoxVisible(box.hidden);
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "F8" || e.code === "F8") {
+      e.preventDefault();
+      toggleClaimAutoBox();
+    }
+  });
   $("claimAutoStop").addEventListener("click", () => {
     CLAIM_AUTO_STOP = true;
     claimAutoSetMsg("正在停止自动领取…", "");
