@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.14-beta.2先行版";
+  const VERSION = "3.0.14-beta.3先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -868,6 +868,61 @@
     syncFmtSub();
     renderPreview();
   });
+
+  // ---------- 勾选项收纳为下拉（只外包 details，不改动 input/name/取值与既有事件） ----------
+  function ddShortLabel(lab) {
+    let t = ((lab && lab.textContent) || "").replace(/\s+/g, " ").trim();
+    t = t.replace(/^\[\d+\]\s*/, "");
+    return t.split(/[（(]/)[0].trim();
+  }
+  function enhanceDropdown(container, kind) {
+    if (!container || container.closest(".dd")) return;
+    const single = kind === "single";
+    const d = document.createElement("details");
+    d.className = "dd";
+    const summary = document.createElement("summary");
+    summary.innerHTML = '<span class="dd-text"></span><span class="dd-arrow">▾</span>';
+    const textEl = summary.querySelector(".dd-text");
+    const panel = document.createElement("div");
+    panel.className = "dd-panel";
+    const body = document.createElement("div");
+    panel.appendChild(body);
+
+    container.parentNode.insertBefore(d, container);
+    body.appendChild(container);
+    d.appendChild(summary);
+    d.appendChild(panel);
+
+    function update() {
+      if (single) {
+        const checked = container.querySelector('input[type="radio"]:checked');
+        textEl.textContent = checked ? ddShortLabel(checked.closest("label")) : "请选择";
+        d.title = textEl.textContent;
+        return;
+      }
+      const all = Array.from(container.querySelectorAll('input[type="checkbox"]'));
+      const on = all.filter(i => i.checked);
+      if (!all.length) { textEl.textContent = "拉取后显示可选项"; d.title = ""; return; }
+      const names = on.map(i => ddShortLabel(i.closest("label"))).filter(Boolean);
+      d.title = names.join("、");
+      if (!on.length) textEl.textContent = "未选择";
+      else if (on.length === all.length) textEl.textContent = `全部（${all.length} 项）`;
+      else if (names.length <= 2) textEl.textContent = names.join("、");
+      else textEl.textContent = `${names[0] || "已选"} 等 ${on.length} 项`;
+    }
+
+    container.addEventListener("change", () => {
+      update();
+      if (single) setTimeout(() => { d.open = false; }, 0);
+    });
+    // #statusFilter 拉取后整体重建内部 DOM，用子节点观察刷新摘要（不观察勾选属性，避免重复触发）
+    try { new MutationObserver(update).observe(container, { childList: true, subtree: true }); } catch (e) {}
+    document.addEventListener("pointerdown", (e) => { if (d.open && !d.contains(e.target)) d.open = false; });
+    update();
+  }
+  enhanceDropdown($("modeBox"), "multi");
+  enhanceDropdown($("statusFilter"), "multi");
+  enhanceDropdown($("fmtOpts"), "single");
 
   // 按勾选的列组装表头与二维数据（Excel/CSV/TSV/Markdown 共用）
   function buildTable() {
