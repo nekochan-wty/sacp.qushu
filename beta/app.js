@@ -1,0 +1,2458 @@
+/* SACP 质检取数 · 云端页面 app.js（v2.6.1）
+ * 部署在 GitHub Pages（仓库 sacp-qushu 根目录），浏览器打开即用；
+ * 通过扩展桥（window.postMessage ↔ bridge.js ↔ background.js）调 SACP 接口和自动取 TOKEN。
+ * 改这个文件 push 到 GitHub 后，所有人刷新页面即生效，扩展不用重新加载。
+ * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
+ */
+(() => {
+  const VERSION = "3.0.14-beta.1先行版";
+  // ---------- 与扩展后台通信 ----------
+  const BRIDGE_CH = "sacp-bridge";
+  let __seq = 0;
+  const __pending = new Map();
+  window.addEventListener("message", (ev) => {
+    const d = ev.data;
+    // 只处理扩展桥回来的「响应」：必须带 ok(布尔)；请求是自己发出去的（没有 ok），要忽略
+    if (!d || d.__sacp !== BRIDGE_CH || !d.id || typeof d.ok !== "boolean") return;
+    const p = __pending.get(d.id);
+    if (!p) return;
+    __pending.delete(d.id);
+    clearTimeout(p.timer);
+    if (d.ok) p.resolve(d.data); else p.reject(new Error(d.error || "扩展返回错误"));
+  });
+  function extSend(type, payload) {
+    return new Promise((resolve, reject) => {
+      const id = ++__seq;
+      const timer = setTimeout(() => { if (__pending.has(id)) { __pending.delete(id); reject(new Error("扩展无响应：请用 Edge 打开本页，并确认「SACP 质检取数」扩展已启用")); } }, 60000);
+      __pending.set(id, { resolve, reject, timer });
+      window.postMessage({ __sacp: BRIDGE_CH, id, type, payload: payload || {} }, "*");
+    });
+  }
+
+  // 直连网关：浏览器实测 github.io → sacp.seres.cn 跨域已放行，优先 fetch；
+  // 仅当直连在网络层被拦（离线/跨域被拦）时，才回退到扩展后台兜底转发。
+  async function directRequest(p) {
+    const method = String(p.method || "POST").toUpperCase();
+    const headers = { authorization: "Bearer " + p.token };
+    const opt = { method, headers };
+    if (method !== "GET") { headers["content-type"] = "application/json"; opt.body = JSON.stringify(p.body || {}); }
+    const res = await fetch(p.url, opt);
+    let json = null;
+    try { json = await res.json(); } catch { json = null; }
+    return { status: res.status, ok: res.ok, json };
+  }
+  // ===================== 先行版（beta）访问门禁 =====================
+  // 仅 beta/config.json 显式 betaGate=true 时启用：用 SACP TOKEN 解出的工号/姓名做前端白名单。
+  // 这是防同事误开的“前端软门禁”，不是服务端鉴权（公开仓库 JS 可被查看/绕过）；
+  // 接口安全仍由使用者本人 TOKEN 保证，前端不内置任何令牌。
+  const BETA = {
+    enabled: false,
+    authed: false,
+    allowEmp: [],
+    allowName: [],
+    ready: null,
+    resolveReady: null
+  };
+  BETA.ready = new Promise(res => { BETA.resolveReady = res; });
+
+  function betaIdentity() {
+    const tok = getToken();
+    if (!tok) return { tok: "", emp: "", owner: "", ok: false };
+    const emp = String(tokenEmployeeNo(tok) || "");
+    const owner = String(tokenOwner(tok) || "");
+    const ok = BETA.allowEmp.some(x => x && emp === String(x)) ||
+               BETA.allowName.some(x => x && owner === String(x));
+    return { tok, emp, owner, ok };
+  }
+
+  function betaMaskRender(state, info) {
+    let mask = document.getElementById("betaGateMask");
+    if (!mask) {
+      mask = document.createElement("div");
+      mask.id = "betaGateMask";
+      mask.style.cssText = "position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:24px;background:linear-gradient(160deg,#fff5f5,#fde8e8);font-family:system-ui,'Microsoft YaHei',sans-serif;";
+      document.body.appendChild(mask);
+    }
+    const btnStyle = "padding:8px 16px;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;border:1px solid #e0b4b4;";
+    let main = "";
+    if (state === "checking") {
+      main = `<div style="font-size:15px;font-weight:800;color:#a51f18">正在校验先行版权限…</div>
+              <div style="margin-top:8px;font-size:13px;color:#8a6a6a">正在读取 SACP 登录态，请稍候。</div>`;
+    } else if (state === "notoken") {
+      main = `<div style="font-size:17px;font-weight:800;color:#a51f18">未检测到登录态</div>
+              <div style="margin-top:10px;font-size:13px;line-height:1.7;color:#7a5a5a">请用已登录授权账号的 Edge，并通过「SACP 质检取数」云壳打开本页；<br>登录 SACP 后点下方按钮重新检测。</div>
+              <div id="betaWho" style="margin-top:8px;font-size:12px;color:#9a6a6a"></div>
+              <div style="margin-top:18px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+                <button id="betaRetry" style="${btnStyle}background:#a51f18;color:#fff;border-color:#a51f18">重新检测</button>
+                <button id="betaHome" style="${btnStyle}background:#fff;color:#a51f18">返回正式版</button>
+              </div>`;
+    } else {
+      main = `<div style="font-size:17px;font-weight:800;color:#a51f18">先行版仅限授权账号</div>
+              <div style="margin-top:10px;font-size:13px;line-height:1.7;color:#7a5a5a">当前 SACP 账号不在先行版白名单内。<br>请切换到授权账号后重新检测。</div>
+              <div id="betaWho" style="margin-top:8px;font-size:12px;color:#9a6a6a"></div>
+              <div style="margin-top:18px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+                <button id="betaRetry" style="${btnStyle}background:#a51f18;color:#fff;border-color:#a51f18">重新检测</button>
+                <button id="betaHome" style="${btnStyle}background:#fff;color:#a51f18">返回正式版</button>
+              </div>`;
+    }
+    mask.innerHTML = `<div style="max-width:380px;width:100%;background:#fff;border:1px solid #f3c9c9;border-radius:16px;box-shadow:0 12px 40px rgba(165,31,24,.15);padding:28px 24px;text-align:center">${main}</div>`;
+    const who = mask.querySelector("#betaWho");
+    if (who && info && (info.owner || info.emp)) who.textContent = `当前账号：${info.owner || ""} ${info.emp || ""}`;
+    const rb = mask.querySelector("#betaRetry");
+    if (rb) rb.onclick = () => location.reload();
+    const hb = mask.querySelector("#betaHome");
+    if (hb) hb.onclick = () => { location.href = "../"; };
+  }
+
+  function betaMaskRemove() {
+    const m = document.getElementById("betaGateMask");
+    if (m) m.remove();
+  }
+
+  async function betaGateStart() {
+    if (!BETA.enabled) { BETA.authed = true; BETA.resolveReady(true); return; }
+    betaMaskRender("checking");
+    const deadline = Date.now() + 20000;
+    let info = betaIdentity();
+    while (!info.tok && Date.now() < deadline) {
+      await sleep(600); // 等云壳自动取 TOKEN / 启动回填
+      info = betaIdentity();
+    }
+    info = betaIdentity();
+    if (info.ok) {
+      BETA.authed = true;
+      betaMaskRemove();
+      BETA.resolveReady(true);
+    } else {
+      BETA.authed = false;
+      betaMaskRender(info.tok ? "denied" : "notoken", info);
+      BETA.resolveReady(false);
+    }
+  }
+
+  // 网络层统一闸门：beta 未授权前不发出任何 SACP 业务请求（含后台挂机自动领取）
+  async function betaEnsure() {
+    if (!BETA.enabled) return true;
+    await BETA.ready;
+    return BETA.authed;
+  }
+
+  async function callApi(p) {
+    if (BETA.enabled) {
+      const allowed = await betaEnsure();
+      if (!allowed) throw new Error("先行版未授权：当前 SACP 账号不在白名单");
+    }
+    try { return await directRequest(p); }
+    catch (netErr) { return await extSend("sacp-api", p); }
+  }
+
+  // ===================== 云配置 =====================
+  // ★ 把 GitHub 仓库里 config.json 的 Raw 地址填这里；留空 = 只用下面内置默认配置
+  //   例：https://raw.githubusercontent.com/你的用户名/仓库名/main/config.json
+  //       国内不稳可用：https://cdn.jsdelivr.net/gh/你的用户名/仓库名@main/config.json
+  const CONFIG_URL = ""; // 留空 = 读取同目录 config.json（GitHub Pages 同仓库，改完刷新即生效）
+
+  const DEFAULT_CONFIG = {
+    api: "https://sacp.seres.cn/gateway/sacp-label-train-server/api/data-quality-checks/page",
+    pageSize: 200,
+    statusDesc: { "1": "质检中", "2": "质检通过", "3": "质检不通过", "4": "待复检", "6": "通过含告警" },
+    columns: [
+      { key: "date", title: "日期", width: 12 },
+      { key: "datasetName", title: "数据集名称", width: 42 },
+      { key: "taskTypeName", title: "任务类型", width: 20.71 },
+      { key: "version", title: "版本", width: 8 },
+      { key: "link", title: "任务链接", width: 17.86 },
+      { key: "qualityUserName", title: "质检员", width: 12.14 },
+      { key: "qualityStatusDesc", title: "质检状态", width: 14 }
+    ],
+    defaultFmt: "xlsx",      // 打开弹窗默认选中的导出格式
+    fontName: "Arial",       // 导出 xlsx 字体（腾讯文档默认字体）
+    smallFontCols: ["taskTypeName", "version", "qualityStatusDesc"], // 这些列导出统一用 9 号字
+    fontSizes: { date: 10, datasetName: 10, taskTypeName: 9, version: 9, qualityUserName: 10, qualityStatusDesc: 9 }, // 按列指定导出字号（未列出的列 11 号）
+    colAligns: { qualityUserName: "center" }, // 按列指定水平对齐（center 居中）
+    latestVersion: "",       // 云端最新版本号；比本地大时弹窗提示「发现新版本」
+    notice: "",              // 最新公告文案（打开弹窗提示）
+    changelog: [],           // 历史更新日志 [{ version, text }]，新的在前；「更新日志」按钮里全部展示
+    claimApi: "https://sacp.seres.cn/gateway/sacp-label-train-server/api/data-quality-checks",
+    claimListApis: {
+      preprocess: "https://sacp.seres.cn/gateway/sacp-label-train-server/api/prebrush/datasets/page"
+    },
+    claimPageSize: 500,      // 池子列表接口每页最多 500（实测）
+    claimBatchSize: 200,     // 领取接口每批提交数量
+    // 先行版门禁（仅 beta/config.json 开启；正式版恒为关闭）
+    channel: "",             // "beta" = 先行通道
+    betaGate: false,         // 是否启用按 SACP 工号/姓名的前端白名单
+    betaAllowEmployeeNos: [],
+    betaAllowNames: []
+  };
+  let CFG = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+
+  // 默认 TOKEN（在扩展里点「保存 TOKEN」后会改用你填的那串）
+  const DEFAULT_TOKEN = ""; // 云端页面不内置 TOKEN（公开仓库不放令牌），靠扩展自动获取或手动粘贴
+  const MODE_STATUS = { zj: [1], fj: [4], done: [2, 3, 6], all: null };
+
+  // 台账列的取值规则（key → 取数函数）；列的顺序/标题/宽度/是否启用由 config.columns 决定
+  const COL_GETTERS = {
+    date: (x, ctx) => ctx.ledgerDate,
+    datasetName: x => x.datasetName || "",
+    taskTypeName: x => x.taskTypeName || "",
+    version: x => x.version || "",
+    link: x => linkOf(x),
+    qualityUserName: (x, ctx) => ctx.owner || x.qualityUserName || x.qualityUser || "",
+    qualityStatusDesc: x => ledgerStatusOf(x)
+  };
+  const ledgerCols = () => (CFG.columns || []).filter(c => c && COL_GETTERS[c.key]).map(c => ({
+    key: c.key, title: c.title || c.key, width: Number(c.width) || 14, get: COL_GETTERS[c.key]
+  }));
+
+  const $ = id => document.getElementById(id);
+  let SCOPED = null;       // 按 ① 条件过滤后的基础集合（未按②状态细化）
+  let MODES = [];          // ① 拉取内容（可多选）：done / zj / fj / all
+  let TIME_FROM = "";      // 时段筛选 HH:MM（空 = 不限）
+  let TIME_TO = "";
+  let PULL_DATE = "";      // ①里选的日期 YYYY-MM-DD
+  let PULL_LIMIT = 0;      // ①里填的数量上限（0 = 不限）
+  let STATUSES = [];       // SCOPED 中出现过的状态码
+  let cur = null;          // 当前导出 { list, tag, desc }
+
+  const pad = n => String(n).padStart(2, "0");
+  const fmtDay = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const fmtTime = t => (t ? new Date(t).toLocaleString() : "");
+  const dayStart = d => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+  const dayEnd = d => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
+  const count = (arr, f) => arr.reduce((m, x) => { const k = f(x); m[k] = (m[k] || 0) + 1; return m; }, {});
+  const statusKey = x => `[${x.qualityStatus}] ${statusTextOf(x)}`;
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+  const linkOf = x => x.datasetId
+    ? `https://sacp.seres.cn/vector/?dataId=${x.datasetId}&sourceType=Train&mode=View&specVersionCode=${/DRIVING/i.test(x.taskTypeCode || "") ? "OCC_DRIVING_PRELABEL_TRAIN_1.0.0" : "OCC_PRELABEL_TRAIN_1.0.0"}`
+    : "";
+  const parseDay = s => {
+    const p = String(s || "").split(/[-\/]/).map(Number);
+    if (p.length !== 3 || p.some(isNaN)) return null;
+    return new Date(p[0], p[1] - 1, p[2]);
+  };
+  // 时间段 HH:MM → 当天第几分钟；withinTime(t, 起, 止) 判断时间戳的本地时:分是否在 [起, 止] 内（含两端）
+  const parseHM = s => {
+    const m = /^(\d{1,2}):(\d{2})/.exec(String(s || "").trim());
+    if (!m) return null;
+    const h = Number(m[1]), mi = Number(m[2]);
+    if (h > 23 || mi > 59) return null;
+    return h * 60 + mi;
+  };
+  const withinTime = (t, fromMin, toMin) => {
+    if (fromMin == null && toMin == null) return true;
+    if (t == null || t === "") return false;
+    const d = new Date(Number(t));
+    const mm = d.getHours() * 60 + d.getMinutes();
+    return mm >= (fromMin == null ? 0 : fromMin) && mm <= (toMin == null ? 1439 : toMin);
+  };
+
+  const BASE_BODY = {
+    dataType: null, taskTypeCode: null, demandSceneIdList: null, opTags: null,
+    qualityStatusList: null, recordSource: null, autoQualityCheckStatus: null,
+    qualityUser: null, issueContentCode: null, versionList: null, id: null,
+    datasetNameList: null, storagePath: null,
+    createTimeStart: null, createTimeEnd: null,
+    finishTimeStart: null, finishTimeEnd: null,
+    claimTimeStart: null, claimTimeEnd: null,
+    pageNo: 1, pageSize: DEFAULT_CONFIG.pageSize
+  };
+
+  // 从 TOKEN（JWT）里解出本人姓名：导出 Excel 的质检员列一律填这个，保证和密钥的人一致
+  function tokenOwner(token) {
+    try {
+      const part = String(token || "").split(".")[1] || "";
+      if (!part) return "";
+      const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+      const bin = atob(b64 + "=".repeat((4 - b64.length % 4) % 4));
+      const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+      const obj = JSON.parse(new TextDecoder().decode(bytes));
+      return obj.displayName || obj.username || "";
+    } catch (e) { return ""; }
+  }
+
+  // 从 TOKEN 解出本人 employeeNo（工号），台账按 qualityUser=工号 过滤
+  function tokenEmployeeNo(token) {
+    try {
+      const part = String(token || "").split(".")[1] || "";
+      if (!part) return "";
+      const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+      const bin = atob(b64 + "=".repeat((4 - b64.length % 4) % 4));
+      const obj = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
+      return obj.employeeNo || obj.username || "";
+    } catch (e) { return ""; }
+  }
+
+  // 质检状态（预览/统计用）：用台账文案（质检通过/质检不通过/通过含告警），认不出再用接口描述
+  function statusTextOf(x) {
+    const s = Number(x.qualityStatus);
+    return CFG.statusDesc[s] || x.qualityStatusDesc || "";
+  }
+
+  // 导出台账的质检状态列：质检中（1）、待复检（4）还没出最终质检结果 → 留空；通过/通过含告警/不通过按实际填
+  function ledgerStatusOf(x) {
+    const s = Number(x.qualityStatus);
+    return (s === 1 || s === 4) ? "" : statusTextOf(x);
+  }
+
+  function getToken() {
+    let t = ($("token").value || "").trim();
+    if (/^Bearer\s+/i.test(t)) t = t.replace(/^Bearer\s+/i, "").trim();
+    return t;
+  }
+
+  function setMsg(text, cls) {
+    const el = $("msg");
+    el.textContent = text || "";
+    el.className = cls || "";
+  }
+
+  async function pullPage(token, p, statusList) {
+    const res = await callApi({
+      url: CFG.api || DEFAULT_CONFIG.api,
+      token, method: "POST",
+      body: { ...BASE_BODY, pageSize: CFG.pageSize || DEFAULT_CONFIG.pageSize, qualityStatusList: statusList, pageNo: p }
+    });
+    if (res.status === 401) throw new Error("401 TOKEN 过期，请点「自动获取 TOKEN」或重新粘贴 TOKEN");
+    if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const j = res.json || {};
+    // 该接口成功时 code 为 0（兼容 200 / 无 code）
+    if (j && j.code != null && Number(j.code) !== 0 && Number(j.code) !== 200) {
+      throw new Error("接口返回异常: " + (j.msg || j.code));
+    }
+    return j.data || {};
+  }
+
+  // 通用 SACP POST（池子查询 / 领取共用）
+  async function sacpPost(token, url, body) {
+    const res = await callApi({ url, token, method: "POST", body: body || {} });
+    if (res.status === 401) throw new Error("401 TOKEN 过期，请点「自动获取 TOKEN」或重新粘贴 TOKEN");
+    if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const j = res.json || {};
+    if (j && j.code != null && Number(j.code) !== 0 && Number(j.code) !== 200) {
+      throw new Error(j.msg || ("接口返回异常: " + j.code));
+    }
+    return j;
+  }
+
+  // 通用 SACP GET（素材信息接口；info 只支持 GET，不带请求体）
+  async function sacpGet(token, url) {
+    const res = await callApi({ url, token, method: "GET" });
+    if (res.status === 401) throw new Error("401 TOKEN 过期，请点「自动获取 TOKEN」或重新粘贴 TOKEN");
+    if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const j = res.json || {};
+    if (j.code != null && Number(j.code) !== 0 && Number(j.code) !== 200) {
+      throw new Error(j.msg || ("接口返回异常: " + j.code));
+    }
+    return j.data || {};
+  }
+
+  // ---------- 更多功能：无素材数据排查（仅质检中） ----------
+  let PROBE_BAD = [], PROBE_ERRS = [];
+  function probeVectorUrl(x) {
+    const sp = /DRIVING/i.test(x.taskTypeCode || "") ? "OCC_DRIVING_PRELABEL_TRAIN_1.0.0" : "OCC_PRELABEL_TRAIN_1.0.0";
+    return `https://sacp.seres.cn/gateway/sacp-vector-server/data/info/${x.datasetId}?sourceType=Train&specVersionCode=${sp}`;
+  }
+  function probeSetMsg(text, cls) { const el = $("probeMsg"); if (!el) return; el.textContent = text || ""; el.className = cls || "hint"; }
+  function probeCopyMsg(text, cls) { const el = $("probeCopyMsg"); if (!el) return; el.textContent = text || ""; el.className = cls || "hint"; }
+  function probeCell(v) { const s = String(v == null ? "" : v); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }
+
+  function renderProbeResult(totalN, bad, errs) {
+    errs = errs || [];
+    let html = `<div>共核对 <b>${totalN}</b> 条质检中数据，其中素材为空 <b>${bad.length}</b> 条。</div>`;
+    if (errs.length) html += `<div style="color:#b06000;margin-top:2px">另有 <b>${errs.length}</b> 条查询异常（未计入无素材）；请确认 TOKEN 有效后重试。</div>`;
+    $("probeSummary").innerHTML = html;
+    const box = $("probeTable");
+    if (!bad.length) { $("probeResult").hidden = true; if (box) box.innerHTML = ""; return; }
+    const rows = bad.map(x => `<tr>
+      <td>${esc(x.datasetName || "")}</td>
+      <td>${esc(x.taskTypeName || "")}</td>
+      <td><a href="${linkOf(x)}" target="_blank" rel="noopener">打开</a></td>
+    </tr>`).join("");
+    if (box) box.innerHTML = `<table class="st"><tr><th>数据集名称</th><th>任务类型</th><th>任务链接</th></tr>${rows}</table>`;
+    $("probeResult").hidden = false;
+  }
+
+  async function runProbe() {
+    const token = getToken();
+    if (!token) { probeSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
+    const btn = $("probeBtn");
+    btn.disabled = true;
+    $("probeResult").hidden = true;
+    $("probeSummary").textContent = "";
+    probeCopyMsg("");
+    try {
+      // 1) 拉取质检中（服务端过滤 qualityStatus=1），按页翻全量
+      const rows = [];
+      let pageNo = 1, total = null;
+      const pageSize = CFG.pageSize || DEFAULT_CONFIG.pageSize;
+      while (true) {
+        const d = await pullPage(token, pageNo, [1]);
+        total = d.total != null ? d.total : total;
+        const lst = d.list || [];
+        rows.push(...lst);
+        probeSetMsg(`拉取质检中… ${rows.length}${total != null ? " / " + total : ""}`);
+        if (lst.length < pageSize || (total != null && rows.length >= total)) break;
+        pageNo++;
+      }
+      // 2) 并发 4 核对素材映射：rebuildAssets 条目数 >0 正常，=0 确认空，查询失败单独计数
+      const bad = [], errs = [];
+      let done = 0, idx = 0;
+      const totalN = rows.length;
+      const CONC = 4;
+      async function worker() {
+        while (idx < rows.length) {
+          const x = rows[idx++];
+          let rb = 0;
+          try {
+            const d = await sacpGet(token, probeVectorUrl(x));
+            rb = d.rebuildAssets ? Object.keys(d.rebuildAssets).length : 0;
+          } catch (e) { rb = -1; }
+          if (rb === 0) bad.push(x);
+          else if (rb === -1) errs.push(x);
+          done++;
+          if (done % 20 === 0 || done === totalN) probeSetMsg(`正在核对素材… ${done} / ${totalN}`);
+        }
+      }
+      await Promise.all(Array.from({ length: CONC }, worker));
+      PROBE_BAD = bad; PROBE_ERRS = errs;
+      renderProbeResult(totalN, bad, errs);
+      if (errs.length) probeSetMsg(`排查完成：${bad.length} 条素材为空，${errs.length} 条查询异常。`, "err");
+      else probeSetMsg(bad.length ? `排查完成：${bad.length} 条素材为空。` : "排查完成：质检中数据素材均正常。", "ok");
+    } catch (e) {
+      probeSetMsg("排查失败：" + (e && e.message ? e.message : e), "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function probeExportCsv() {
+    if (!PROBE_BAD.length) { probeCopyMsg("没有可导出的记录", "hint"); return; }
+    const head = ["数据集名称", "任务类型", "任务链接"];
+    const lines = [head.map(probeCell).join(",")];
+    for (const x of PROBE_BAD) lines.push([x.datasetName || "", x.taskTypeName || "", linkOf(x)].map(probeCell).join(","));
+    const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "sacp_无素材清单.csv";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    probeCopyMsg("已导出 CSV", "ok");
+  }
+
+  async function probeCopyNames() {
+    const names = PROBE_BAD.map(x => x.datasetName || "");
+    try {
+      await navigator.clipboard.writeText(names.join("\n"));
+      probeCopyMsg(`已复制 ${names.length} 条名称`, "ok");
+    } catch (e) {
+      probeCopyMsg("复制失败：" + (e && e.message ? e.message : e), "err");
+    }
+  }
+
+  $("probeBtn").addEventListener("click", runProbe);
+  $("probeExportCsv").addEventListener("click", probeExportCsv);
+  $("probeCopyNames").addEventListener("click", probeCopyNames);
+
+  // 拉取分页。接口列表是 updateTime 倒序（实测 6321/6321 有序），
+// 传了 stopBefore（某天 00:00 的毫秒时间戳）时，翻到某页最后一条 updateTime < stopBefore 就早停：
+// 后面的记录 updateTime 更早，finishTime 不可能落在目标日期，不用再翻。
+// opts.maxCount: 只要前 N 条 → 手机满足条件的记录数，凑够 N 条就停止翻页（不多拉）
+// opts.isMatch(x): 判断记录是否符合当前拉取条件（日期/时段/状态）
+// 返回 { list, pagesFetched, total, earlyStopped, cutByCount }
+  async function pullAll(token, statusList, stopBefore, opts) {
+    const maxCount = (opts && opts.maxCount) || 0;
+    const isMatch = (opts && opts.isMatch) || null;
+    const seenM = new Set();
+    let matched = 0;
+    const countMatch = (lst) => {
+      if (!maxCount || !isMatch) return;
+      for (const x of lst) {
+        const k = x.id != null ? x.id : x.datasetId;
+        if (seenM.has(k)) continue;
+        if (isMatch(x)) { seenM.add(k); matched++; }
+      }
+    };
+    const d0 = await pullPage(token, 1, statusList);
+    const total = d0.total != null ? d0.total : null;
+    const pages = d0.pages ? Number(d0.pages) : (total != null ? Math.ceil(total / (CFG.pageSize || DEFAULT_CONFIG.pageSize)) : 1);
+    const all = (d0.list || []).slice();
+    let pagesFetched = 1;
+    let earlyStopped = false;
+    let cutByCount = false;
+    countMatch(all);
+    const lastUpd = (lst) => lst.length ? Number(lst[lst.length - 1].updateTime) : NaN;
+    if (maxCount && matched >= maxCount) {
+      cutByCount = true;
+      if (pages > 1) earlyStopped = true;
+    } else if (stopBefore != null && all.length && lastUpd(all) < stopBefore) {
+      earlyStopped = pages > 1;
+    } else {
+      for (let p = 2; p <= pages; p++) {
+        $("pullMsg").textContent = `拉取中… 第 ${p}/${pages} 页（已 ${all.length} 条）`;
+        const lst = (await pullPage(token, p, statusList)).list || [];
+        if (!lst.length) break;
+        all.push(...lst);
+        countMatch(lst);
+        pagesFetched = p;
+        if (maxCount && matched >= maxCount) { cutByCount = true; if (p < pages) earlyStopped = true; break; }
+        if (stopBefore != null && lastUpd(lst) < stopBefore) { earlyStopped = p < pages; break; }
+      }
+    }
+    if (!cutByCount && !earlyStopped && total != null && all.length < total) {
+      setMsg(`⚠️ 只拉到 ${all.length} / ${total} 条，分页可能没取全`, "err");
+    }
+    return { list: all, pagesFetched, total, earlyStopped, cutByCount };
+  }
+
+  function statusTable(map) {
+    const rows = Object.entries(map).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v} 条</td></tr>`).join("");
+    return `<table class="st"><tr><th>质检状态</th><th>条数</th></tr>${rows}</table>`;
+  }
+
+  const TABULAR = ["xlsx", "csv", "txt", "md"];
+  const EXT = { xlsx: "xlsx", csv: "csv", json: "json", names: "txt", txt: "txt", md: "md" };
+  // CSV / TSV / Markdown 单元格转义
+  const csvCell = v => { const s = String(v == null ? "" : v); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const tsvCell = v => String(v == null ? "" : v).replace(/[\t\r\n]+/g, " ");
+  const mdCell = v => String(v == null ? "" : v).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+
+  function currentFmt() {
+    const r = document.querySelector("input[name=fmt]:checked");
+    return r ? r.value : "xlsx";
+  }
+  // 导出种类：TXT 再分「表格（制表符）」和「只要数据集名称（一行一个）」
+  function currentKind() {
+    const f = currentFmt();
+    if (f === "txt" && $("txtNames") && $("txtNames").checked) return "names";
+    return f;
+  }
+  // 让「TXT 只要数据集名称」只在选了 TXT 时出现（自动隐藏/显示）
+  function syncFmtSub() {
+    const f = currentFmt();
+    const row = $("txtNamesRow");
+    if (row) row.style.display = (f === "txt") ? "flex" : "none";
+    const box = $("colBox");
+    if (box) box.style.display = TABULAR.includes(currentKind()) ? "block" : "none";
+  }
+
+  function checkedStatuses() {
+    return Array.from(document.querySelectorAll('#statusFilter input[name="st"]:checked')).map(i => Number(i.value));
+  }
+
+  function selectedCols() {
+    const set = new Set(Array.from(document.querySelectorAll('#cols input[name="col"]:checked')).map(i => i.value));
+    return ledgerCols().filter(c => set.has(c.key));
+  }
+
+  // ② 按质检状态细化
+  function statusFilteredList() {
+    const st = checkedStatuses();
+    return (SCOPED || []).filter(x => st.includes(Number(x.qualityStatus)));
+  }
+  // ① 数量上限输入值（>0 才生效）
+  function limitCount() {
+    const el = $("limitNum");
+    const v = el ? parseInt(el.value, 10) : NaN;
+    return (v > 0) ? v : 0;
+  }
+
+  // ---------- 预览 + 当前导出对象 ----------
+  function renderPreview() {
+    cur = null;
+    if (!SCOPED) return;
+    const list = statusFilteredList();
+    const kind = currentKind();
+    const st = checkedStatuses();
+    const full = STATUSES.every(s => st.includes(s));
+    let tagParts = [], descParts = [];
+    if (MODES.includes("done")) { tagParts.push("done_" + PULL_DATE); descParts.push(`完成 ${PULL_DATE}`); }
+    if (MODES.includes("zj")) { tagParts.push("st1"); descParts.push("质检中（全部）"); }
+    if (MODES.includes("fj")) { tagParts.push("st4"); descParts.push("待复检（全部）"); }
+    if (MODES.includes("all")) { tagParts.push("all"); descParts.push("全部状态"); }
+    let tag = tagParts.join("+") || "data", desc = descParts.join(" + ") || "";
+    if (TIME_FROM || TIME_TO) {
+      tag += "_t" + (TIME_FROM || "00:00").replace(":", "") + "-" + (TIME_TO || "23:59").replace(":", "");
+      desc += ` · 时段 ${TIME_FROM || "00:00"}–${TIME_TO || "23:59"}`;
+    }
+    if (PULL_LIMIT > 0) { tag += "_n" + PULL_LIMIT; desc += ` · 前${PULL_LIMIT}条`; }
+    if (!full) { tag += "_s" + [...st].sort().join(""); desc += ` · 仅 ${[...st].sort().map(s => CFG.statusDesc[s] || s).join("/")}`; }
+
+    const sub = count(list, statusKey);
+    const lines = [`<b>【${esc(desc)}】共 ${list.length} 条</b>`];
+    Object.entries(sub).forEach(([k, v]) => lines.push(`  ${esc(k)}：${v} 条`));
+
+    if (!list.length) {
+      lines.push("没有数据可导出");
+      $("preview").innerHTML = lines.join("\n");
+      $("dl").disabled = true; $("dlMsg").textContent = "";
+      return;
+    }
+    if (TABULAR.includes(kind)) {
+      const cols = selectedCols();
+      if (!cols.length) {
+        lines.push("⚠️ 至少勾选一列");
+        $("preview").innerHTML = lines.join("\n");
+        $("dl").disabled = true; $("dlMsg").textContent = "";
+        return;
+      }
+      const ld = $("ledgerDate").value;
+      const ow = tokenOwner(getToken());
+      const fn = (kind === "txt") ? `sacp_${tag}_table.txt` : `sacp_${tag}.${EXT[kind]}`;
+      lines.push(`文件名：${esc(fn)}`);
+      if (kind === "txt") lines.push(`内容：制表符分隔表格（可直接粘贴进表格）`);
+      lines.push(`列：${cols.map(c => c.title).join("、")}`);
+      if (cols.some(c => c.key === "date")) lines.push(`A 列日期：${ld ? ld.replace(/-/g, "/") : "（留空）"}`);
+      if (cols.some(c => c.key === "qualityUserName")) lines.push(`质检员列：${ow ? ow + "（按 TOKEN 本人）" : "按记录"}`);
+      if (cols.some(c => c.key === "qualityStatusDesc")) lines.push(`质检状态列：完成类按台账文案（质检通过 / 质检不通过 / 通过含告警），质检中、待复检留空`);
+      if (cols.some(c => c.key === "link")) lines.push(`链接列：完整 URL 文本（xlsx 在本地 Excel 可点；腾讯文档不支持粘贴超链接/公式，贴过去就是纯文本网址）`);
+    } else if (kind === "names") {
+      lines.push(`文件名：sacp_${esc(tag)}.${EXT.names}`);
+      lines.push(`内容：只要数据集名称，一行一个（B 列数据）`);
+    } else {
+      lines.push(`文件名：sacp_${esc(tag)}.json`);
+      lines.push(`内容：全部字段（不受列勾选影响）`);
+    }
+    $("preview").innerHTML = lines.join("\n");
+    $("dl").disabled = false;
+    $("dlMsg").textContent = "";
+    cur = { list, tag, desc, sub };
+  }
+
+  function renderStatusFilter() {
+    const map = count(SCOPED, statusKey);
+    $("statusFilter").innerHTML = STATUSES.map(s => {
+      const key = `[${s}] ${CFG.statusDesc[s] || ""}`;
+      return `<label><input type="checkbox" name="st" value="${s}" checked>${esc(key)}（${map[key] || 0} 条）</label>`;
+    }).join("");
+  }
+
+  function renderCols() {
+    $("cols").innerHTML = ledgerCols().map(c =>
+      `<label><input type="checkbox" name="col" value="${c.key}" checked>${esc(c.title)}</label>`
+    ).join("");
+  }
+
+  function downloadBlob(blob, filename, okText) {
+    try {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000); // 留足时间给浏览器下载，避免大文件被提前释放报网络错误
+      $("dlMsg").textContent = okText;
+    } catch (e) {
+      $("dlMsg").textContent = "下载失败：" + String((e && e.message) || e);
+    }
+  }
+
+  // ---------- 自动获取 TOKEN（由扩展后台完成） ----------
+  async function autoGetToken(userClicked) {
+    if (userClicked) $("tokMsg").textContent = "正在自动获取 TOKEN…";
+    try {
+      const r = await extSend("sacp-get-token");
+      if (!r || !r.token) {
+        const detail = (r && r.error) ? String(r.error).replace(/^没找到有效 TOKEN，?/, "") : "请先在浏览器打开并登录 sacp.seres.cn，或手动粘贴";
+        if (userClicked) $("tokMsg").textContent = "自动获取失败：" + detail;
+        return false;
+      }
+      $("token").value = r.token;
+      const nm = tokenOwner(r.token);
+      const fromTxt = r.source === "已保存" ? "沿用已保存的" : `来自${r.source || "页面"}`;
+      $("tokMsg").textContent = `已自动${userClicked ? "获取" : "更新"} TOKEN（${nm || "已识别"}，${fromTxt}）✓`;
+      renderPreview();
+      return true;
+    } catch (e) {
+      if (userClicked) $("tokMsg").textContent = "自动获取失败：" + String((e && e.message) || e);
+      return false;
+    }
+  }
+
+  // ---------- 事件 ----------
+  $("autoTok").addEventListener("click", async () => {
+    const btn = $("autoTok");
+    const original = btn.textContent;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span>获取中…';
+    try {
+      if (await autoGetToken(true)) refreshClaimCounts(true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  });
+
+  $("save").addEventListener("click", () => {
+    const t = getToken();
+    if (!t) { $("tokMsg").textContent = "TOKEN 为空"; return; }
+    $("token").value = t;
+    extSend("sacp-save-token", { token: t }).then(() => {
+      $("tokMsg").textContent = "已保存 ✓";
+      refreshClaimCounts(true);
+    }).catch(e => { $("tokMsg").textContent = "保存失败：" + e.message; });
+    renderPreview();
+  });
+
+  $("pull").addEventListener("click", async () => {
+    const token = getToken();
+    if (!token) { setMsg("请先粘贴 TOKEN", "err"); return; }
+    const modes = Array.from(document.querySelectorAll('#modeBox input[name="mode"]:checked')).map(i => i.value);
+    if (!modes.length) { setMsg("请至少勾选一项「拉取内容」（完成 / 质检中 / 待复检 / 全部状态）", "err"); return; }
+    const pdate = $("pullDate").value;
+    if (modes.includes("done") && !parseDay(pdate)) { setMsg("请先选日期（「完成」按这天的 finishTime 筛）", "err"); return; }
+    const tFrom = ($("timeFrom") && $("timeFrom").value) || "";
+    const tTo = ($("timeTo") && $("timeTo").value) || "";
+    const fromMin = tFrom ? parseHM(tFrom) : null;
+    const toMin = tTo ? parseHM(tTo) : null;
+    if ((tFrom && fromMin == null) || (tTo && toMin == null)) { setMsg("时间段格式不对，应为 HH:MM", "err"); return; }
+    if (fromMin != null && toMin != null && fromMin > toMin) { setMsg("开始时间不能晚于结束时间", "err"); return; }
+    const hasRange = fromMin != null || toMin != null;
+    const rangeText = hasRange ? ` · 时段 ${tFrom || "00:00"}–${tTo || "23:59"}` : "";
+
+    // 服务端状态列表：勾「全部状态」= 不过滤；否则把所选几类状态合并传服务端（多选）
+    let statusList;
+    if (modes.includes("all")) statusList = null;
+    else {
+      const set = new Set();
+      modes.forEach(m => (MODE_STATUS[m] || []).forEach(s => set.add(s)));
+      statusList = Array.from(set).sort((a, b) => a - b);
+    }
+
+    $("token").value = token;
+    extSend("sacp-save-token", { token }).catch(() => {});
+    $("pull").disabled = true;
+    $("pulled").hidden = true;
+    $("pullMsg").textContent = "拉取中…";
+    setMsg("");
+    try {
+      const dd = modes.includes("done") ? parseDay(pdate) : null;
+      // 只有「只勾了完成」才用日期做早停；混选质检中/待复检（不限日期）必须全量翻完，否则会漏掉更早的记录
+      const earlyStop = modes.length === 1 && modes[0] === "done";
+      const mStart = dd ? dayStart(dd) : 0, mEnd = dd ? dayEnd(dd) : 0;
+      const matchAll = x => withinTime(x.finishTime != null ? x.finishTime : x.claimTime, fromMin, toMin);
+      const matchDone = x => [2, 3, 6].includes(Number(x.qualityStatus)) && x.finishTime != null && x.finishTime >= mStart && x.finishTime <= mEnd && withinTime(x.finishTime, fromMin, toMin);
+      const matchZj = x => Number(x.qualityStatus) === 1 && withinTime(x.claimTime, fromMin, toMin);
+      const matchFj = x => Number(x.qualityStatus) === 4 && withinTime(x.claimTime, fromMin, toMin);
+      const isMatch = modes.includes("all") ? matchAll : x => (modes.includes("done") && matchDone(x)) || (modes.includes("zj") && matchZj(x)) || (modes.includes("fj") && matchFj(x));
+      const maxCount = limitCount();
+      const res = await pullAll(token, statusList, earlyStop && dd ? dayStart(dd) : null, { maxCount, isMatch });
+      const all = res.list;
+      const scoped = [];
+      const seen = new Set();
+      const add = (arr) => { for (const x of arr) { const k = x.id != null ? x.id : x.datasetId; if (!seen.has(k)) { seen.add(k); scoped.push(x); } } };
+      const notes = [];
+      if (modes.includes("all")) {
+        const arr = all.filter(matchAll);
+        add(arr);
+        notes.push(`全部状态${rangeText}：${arr.length} 条`);
+      } else {
+        if (modes.includes("done")) {
+          const arr = all.filter(matchDone);
+          add(arr);
+          notes.push(`完成 ${pdate}${rangeText}（finishTime 在这天）：${arr.length} 条`);
+        }
+        if (modes.includes("zj")) {
+          const arr = all.filter(matchZj);
+          add(arr);
+          notes.push(`质检中（全部，按领取时间）${rangeText}：${arr.length} 条`);
+        }
+        if (modes.includes("fj")) {
+          const arr = all.filter(matchFj);
+          add(arr);
+          notes.push(`待复检（全部，按领取时间）${rangeText}：${arr.length} 条`);
+        }
+      }
+      const matchedTotal = scoped.length;
+      if (maxCount && scoped.length > maxCount) scoped.length = maxCount;
+      const limitNote = maxCount ? `；数量上限前 ${maxCount} 条（符合条件共 ${matchedTotal} 条，${res.cutByCount ? "凑够即停未多翻" : "已拉完"}）` : "";
+      const head = `服务端状态=${statusList ? JSON.stringify(statusList) : "全部"}，updateTime 倒序翻 ${res.pagesFetched} 页${res.earlyStopped ? (res.cutByCount ? "凑够数量后早停" : "后早停") : ""}，共取回 ${all.length} 条${limitNote}`;
+      const summaryNote = `${notes.join(" ｜ ")}　（${head}）`;
+      MODES = modes;
+      PULL_DATE = pdate;
+      PULL_LIMIT = maxCount;
+      TIME_FROM = hasRange ? (tFrom || "00:00") : "";
+      TIME_TO = hasRange ? (tTo || "23:59") : "";
+      SCOPED = scoped;
+      STATUSES = Array.from(new Set(scoped.map(x => Number(x.qualityStatus)))).sort((a, b) => a - b);
+      const sm = count(scoped, statusKey);
+      $("summary").innerHTML = `<div><b>${esc(summaryNote)}</b></div>` + (scoped.length ? statusTable(sm) : "");
+      $("pullMsg").textContent = `完成（${scoped.length} 条）`;
+      $("pulled").hidden = false;
+      renderStatusFilter();
+      renderPreview();
+    } catch (e) {
+      setMsg("运行失败：" + (e && e.message ? e.message : e), "err");
+      $("pullMsg").textContent = "";
+    } finally {
+      $("pull").disabled = false;
+    }
+  });
+
+  // 拉取内容互斥：勾「全部状态」→ 其它取消；勾其它 → 「全部状态」取消
+  $("modeBox").addEventListener("change", (e) => {
+    const t = e.target;
+    if (!t || t.name !== "mode") return;
+    if (t.value === "all" && t.checked) {
+      document.querySelectorAll('#modeBox input[name="mode"]').forEach(i => { if (i.value !== "all") i.checked = false; });
+    } else if (t.value !== "all" && t.checked) {
+      const all = document.querySelector('#modeBox input[name="mode"][value="all"]');
+      if (all) all.checked = false;
+    }
+  });
+
+  $("statusFilter").addEventListener("change", renderPreview);
+  $("cols").addEventListener("change", renderPreview);
+  $("ledgerDate").addEventListener("change", renderPreview);
+  $("fmtOpts").addEventListener("change", () => {
+    syncFmtSub();
+    renderPreview();
+  });
+
+  // 按勾选的列组装表头与二维数据（Excel/CSV/TSV/Markdown 共用）
+  function buildTable() {
+    const cols = selectedCols();
+    if (!cols.length) return null;
+    const ld = $("ledgerDate").value;
+    const ctx = { ledgerDate: ld ? ld.replace(/-/g, "/") : "", owner: tokenOwner(getToken()) }; // 质检员列固定为 TOKEN 对应的人
+    const headers = cols.map(c => c.title);
+    const rows = cur.list.map(x => cols.map(c => c.get(x, ctx)));
+    const linkColIdx = cols.findIndex(c => c.key === "link");
+    return { cols, headers, rows, linkColIdx };
+  }
+
+  $("dl").addEventListener("click", () => {
+    if (!cur) return;
+    const kind = currentKind();
+    const base = `sacp_${cur.tag}`;
+
+    // TXT · 只要数据集名称（一行一个）
+    if (kind === "names") {
+      const txt = cur.list.map(x => x.datasetName || "").filter(Boolean).join("\r\n");
+      const filename = `${base}.txt`;
+      downloadBlob(new Blob(["\ufeff" + txt], { type: "text/plain;charset=utf-8" }), filename, `已下载 ${filename}（${txt ? txt.split("\r\n").length : 0} 行）✓`);
+      return;
+    }
+    // JSON（全部字段）
+    if (kind === "json") {
+      const out = cur.list.map(x => ({
+        id: x.id, datasetId: x.datasetId, datasetName: x.datasetName,
+        taskTypeCode: x.taskTypeCode, taskTypeName: x.taskTypeName, version: x.version,
+        qualityUser: x.qualityUser, qualityUserName: x.qualityUserName,
+        qualityStatus: x.qualityStatus, qualityStatusDesc: x.qualityStatusDesc,
+        finishTime: x.finishTime, finishTimeText: fmtTime(x.finishTime),
+        claimTime: x.claimTime, claimTimeText: fmtTime(x.claimTime),
+        createTime: x.createTime, link: linkOf(x)
+      }));
+      const payload = { date: fmtDay(new Date()), export: cur.desc, total: out.length, statusBreakdown: cur.sub, list: out };
+      const filename = `${base}.json`;
+      downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }), filename, `已下载 ${filename}（${out.length} 条）✓`);
+      return;
+    }
+
+    // 表格类：Excel / CSV / TXT（制表符） / Markdown
+    const t = buildTable();
+    if (!t) return;
+    if (kind === "xlsx") {
+      // E 列：Excel 里是真超链接（可点），显示文本为完整 URL；
+      // 粘贴到腾讯文档后腾讯文档只保留文本（它不支持 HYPERLINK 公式也不接收超链接属性），会显示成纯文本 URL
+      const links = {};
+      if (t.linkColIdx >= 0) {
+        cur.list.forEach((x, i) => {
+          const url = t.rows[i][t.linkColIdx];
+          if (url) links[SacpXlsx.colName(t.linkColIdx + 1) + (i + 2)] = url;
+        });
+      }
+      const fsz = CFG.fontSizes || DEFAULT_CONFIG.fontSizes;
+      const smallKeys = CFG.smallFontCols || DEFAULT_CONFIG.smallFontCols;
+      const colFontSizes = t.cols.map(c => (fsz && fsz[c.key] != null) ? Number(fsz[c.key]) : (smallKeys.includes(c.key) ? 9 : 0));
+      const al = CFG.colAligns || DEFAULT_CONFIG.colAligns;
+      const colAligns = t.cols.map(c => (al && al[c.key]) ? String(al[c.key]) : "");
+      const u8 = SacpXlsx.build({ sheetName: "质检数据", headers: t.headers, rows: t.rows, hyperlinks: links, colWidths: t.cols.map(c => c.width), fontName: CFG.fontName || DEFAULT_CONFIG.fontName, colFontSizes, colAligns });
+      const filename = `${base}.xlsx`;
+      downloadBlob(new Blob([u8], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), filename, `已下载 ${filename}（${t.rows.length} 行）✓`);
+      return;
+    }
+    if (kind === "csv") {
+      const lines = [t.headers.map(csvCell).join(",")].concat(t.rows.map(r => r.map(csvCell).join(",")));
+      const filename = `${base}.csv`;
+      downloadBlob(new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }), filename, `已下载 ${filename}（${t.rows.length} 行）✓`);
+      return;
+    }
+    if (kind === "txt") {
+      const lines = [t.headers.map(tsvCell).join("\t")].concat(t.rows.map(r => r.map(tsvCell).join("\t")));
+      const filename = `${base}_table.txt`;
+      downloadBlob(new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/plain;charset=utf-8" }), filename, `已下载 ${filename}（${t.rows.length} 行）✓`);
+      return;
+    }
+    if (kind === "md") {
+      const md = [`| ${t.headers.map(mdCell).join(" | ")} |`, `|${t.headers.map(() => " --- ").join("|")}|`]
+        .concat(t.rows.map(r => `| ${r.map(mdCell).join(" | ")} |`)).join("\n");
+      const filename = `${base}.md`;
+      downloadBlob(new Blob([md + "\n"], { type: "text/markdown;charset=utf-8" }), filename, `已下载 ${filename}（${t.rows.length} 行）✓`);
+      return;
+    }
+  });
+
+  // ---------- 预刷数据集直接领取（批量，行车集 / 泊车集） ----------
+  const CLAIM_TYPES = {
+    driving: { name: "行车集", full: "行车OCC真值预刷训练", code: "OCC_DRIVING_PRELABEL", keyword: "行车" },
+    parking: { name: "泊车集", full: "泊车OCC真值预刷训练", code: "OCC_PRELABEL", keyword: "泊车" }
+  };
+  let CLAIM_PENDING = null;
+  let CLAIM_TYPE = "driving";
+  let CLAIM_COUNTS = { driving: null, parking: null };
+  let CLAIM_LAST_NAMES = [];
+  let CLAIM_COUNT_BUSY = false;
+  let CLAIM_AUTO_TIMER = null;
+  let CLAIM_AUTO_RUNNING = false;
+  let CLAIM_AUTO_STOP = false;
+  let CLAIM_COUNTS_LOADED = false; // 首次切到「数据领取」面板才查库存，加快弹窗打开
+  // 本次运行内被服务端拒绝（质检中/已被领等）的数据集 id，刷新候选后不再捞，避免反复撞同一条
+  const CLAIM_SKIP_IDS = new Set();
+  const CLAIM_AUTO_KEY = "sacp_claim_auto";
+
+  // ---------- 后台挂机：勾选后由扩展另开一个后台标签跑领取循环，关闭弹窗不中断 ----------
+  const CLAIM_BG_PREF = "sacp_claim_bg_pref";
+  const CLAIM_BG = {
+    isBgTab: /[?&]claimbg=1(?:&|$)/.test(location.search),
+    mirror: false,        // 弹窗是否正在镜像后台标签任务
+    hbTimer: null,        // 后台标签 → 扩展 的进度心跳
+    pollTimer: null,      // 弹窗 → 扩展 的状态轮询
+    endReason: "",
+    mode: "count",        // count=定额自动领取；guard=水位守护
+    snap: { status: "idle", mode: "count", type: "", target: 0, accumulated: 0, round: 0, msg: "", cls: "" }
+  };
+  function bgPrefOn() { try { return localStorage.getItem(CLAIM_BG_PREF) === "1"; } catch (e) { return false; } }
+  function bgSetPref(v) { try { localStorage.setItem(CLAIM_BG_PREF, v ? "1" : "0"); } catch (e) {} }
+  // 带超时的扩展消息：无扩展 / 旧壳时快速失败，避免等满 extSend 的 60s
+  function bgRequest(type, payload, timeoutMs) {
+    let timer = null;
+    const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("扩展无响应")), timeoutMs || 4000); });
+    return Promise.race([extSend(type, payload), timeout]).finally(() => clearTimeout(timer));
+  }
+  function bgSync(patch) { Object.assign(CLAIM_BG.snap, patch || {}); }
+
+  // 运行小窗顶部累计条：直接读本页实时 snap（执行页自身更新，不依赖弹窗轮询）
+  function renderClaimRunStat() {
+    const el = $("claimRunStat");
+    if (!el) return;
+    const s = CLAIM_BG.snap || {};
+    const acc = Number(s.accumulated) || 0;
+    const tg = Number(s.target) || 0;
+    const rd = Number(s.round) || 0;
+    const isGuard = CLAIM_BG.mode === "guard" || s.mode === "guard";
+    const ended = !!CLAIM_BG.endReason;
+    if (ended) {
+      el.className = "end";
+      el.textContent = (isGuard ? "水位守护已结束 · 累计补领 " : "自动领取已结束 · 累计领取 ") + acc + " 条";
+      return;
+    }
+    if (s.status === "starting") {
+      el.className = "start";
+      el.textContent = "正在启动运行…";
+      return;
+    }
+    el.className = "run";
+    el.textContent = isGuard
+      ? `水位守护运行中 · 第 ${rd || 0} 轮 · 累计补领 ${acc} 条`
+      : `自动领取运行中 · 第 ${rd || 0} 轮 · 累计领取 ${acc}${tg ? ` / 目标 ${tg}` : ""} 条`;
+  }
+
+  function claimSetMsg(text, cls) {
+    const el = $("claimMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = cls || "hint";
+  }
+  function claimAutoSetMsg(text, cls) {
+    const msgText = text || "";
+    const msgCls = cls || "hint";
+    const el = $("claimAutoMsg");
+    if (el) {
+      // 文本/样式没变就不碰 DOM，避免等待期同文案高频重排造成视觉抖动
+      if (el.textContent !== msgText) el.textContent = msgText;
+      if (el.className !== msgCls) el.className = msgCls;
+    }
+    bgSync({ msg: msgText, cls: msgCls });
+  }
+  function guardSetMsg(text, cls) {
+    const el = $("claimGuardMsg");
+    if (el) {
+      el.textContent = text || "";
+      el.className = cls || "hint";
+    }
+    bgSync({ msg: text || "", cls: cls || "" });
+  }
+  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+  function syncClaimAuthUI() {
+    const running = CLAIM_AUTO_RUNNING;
+    ["claimAutoStart", "claimGuardStart"].forEach(id => { const b = $(id); if (b) b.disabled = running; });
+    ["claimAutoStop", "claimGuardStop"].forEach(id => { const b = $(id); if (b) b.disabled = !running; });
+  }
+  function setClaimControlsDisabled(disabled) {
+    ["claimCount", "guardHigh", "guardBatch", "guardInterval", "guardCap", "claimAutoTarget"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
+    document.querySelectorAll("#claimTypeBox .claim-type, #claimScopeBox input[name='claimScope'], #claimPresets .claim-preset, input[name='claimAutoGoal']")
+      .forEach(el => { el.disabled = disabled; });
+    // 运行结束恢复时，按当前口径重新禁用另一组输入
+    if (!disabled && typeof syncAutoGoalUI === "function") syncAutoGoalUI();
+  }
+  function claimScopeVal() {
+    const r = document.querySelector('#claimScopeBox input[name="claimScope"]:checked');
+    return r ? r.value : "0";
+  }
+  function claimScopeName(scope) { return scope === "045" ? "全部可领（0/4/5）" : "待质检（0）"; }
+  function claimListUrl() {
+    const apis = CFG.claimListApis || DEFAULT_CONFIG.claimListApis;
+    return apis.preprocess || DEFAULT_CONFIG.claimListApis.preprocess;
+  }
+  function claimListBody(scope, typeKey, pageNo, pageSize) {
+    const info = CLAIM_TYPES[typeKey] || CLAIM_TYPES.driving;
+    return {
+      name: null,
+      datasetTypeCode: info.code,
+      statusList: [8],
+      qualityStatusList: scope === "045" ? [0, 4, 5] : [0],
+      pageNo,
+      pageSize
+    };
+  }
+  function isItemOfType(x, typeKey) {
+    const info = CLAIM_TYPES[typeKey];
+    if (!info || !x) return false;
+    if (x.datasetTypeCode && String(x.datasetTypeCode) === info.code) return true;
+    return String(x.datasetTypeName || "").includes(info.keyword);
+  }
+  async function queryClaimTotal(token, typeKey, scope) {
+    const j = await sacpPost(token, claimListUrl(), claimListBody(scope, typeKey, 1, 1));
+    return Number((j.data || {}).total) || 0;
+  }
+  // 以库存中间点为基准，先取中间，再向左、向右交替扩散；避免一上来就扫最前面那批
+  function centerClaimOrder(total, index) {
+    const center = Math.max(0, Math.floor((total - 1) / 2));
+    const dist = Math.abs(index - center);
+    return dist * 2 + (index > center ? 1 : 0);
+  }
+  function orderedCenterPages(centerPage, pageCount) {
+    const pages = [];
+    const center = Math.min(centerPage, pageCount);
+    pages.push(center);
+    for (let d = 1; d <= pageCount; d++) {
+      if (center - d >= 1) pages.push(center - d);
+      if (center + d <= pageCount) pages.push(center + d);
+    }
+    return pages;
+  }
+  // 跨页从中间向两侧凑够 need 条（每页最多 500）；只收当前分类的数据，避免分类筛选失效时领错
+  async function fetchClaimItems(token, typeKey, scope, need, totalHint) {
+    const pageSize = Math.min(500, Math.max(1, Number(CFG.claimPageSize) || DEFAULT_CONFIG.claimPageSize));
+    const needN = Math.max(1, Math.floor(Number(need) || 1));
+    let total = Math.max(0, Math.floor(Number(totalHint) || 0));
+    const whole = total <= 0 || needN >= total;
+    const collected = new Map();
+    const seen = new Set();
+    let pageCount = Math.max(1, Math.ceil(total / pageSize));
+    const center = Math.max(0, Math.floor((total - 1) / 2));
+    const centerPage = total > 0 ? Math.floor(center / pageSize) + 1 : 1;
+    const pages = whole
+      ? Array.from({ length: pageCount }, (_, i) => i + 1)
+      : orderedCenterPages(centerPage, pageCount);
+
+    for (const page of pages) {
+      const j = await sacpPost(token, claimListUrl(), claimListBody(scope, typeKey, page, pageSize));
+      const d = j.data || {};
+      if (!total) total = Number(d.total) || 0;
+      pageCount = Math.max(1, Math.ceil(total / pageSize));
+      const list = d.list || [];
+      if (!list.length) break;
+      list.forEach((x, idx) => {
+        const globalIndex = (page - 1) * pageSize + idx;
+        if (x && x.id != null && !CLAIM_SKIP_IDS.has(String(x.id)) && !seen.has(x.id) && isItemOfType(x, typeKey)) {
+          seen.add(x.id);
+          collected.set(x.id, { id: x.id, name: x.datasetName || x.name || "", idx: globalIndex });
+        }
+      });
+      if (!whole && collected.size >= needN) break;
+      if (list.length < pageSize) break;
+    }
+
+    const eligible = [...collected.values()].sort(
+      (a, b) => centerClaimOrder(total, a.idx) - centerClaimOrder(total, b.idx)
+    );
+    const items = whole ? eligible : eligible.slice(0, needN);
+    const range = {
+      whole,
+      center,
+      start: items.length ? items[0].idx : 0,
+      end: items.length ? items[items.length - 1].idx : 0
+    };
+    return { items, total, range };
+  }
+  // 按每批 200 条提交领取（只领预刷数据集 dataType=2）
+  // 服务端“单条不可领”类业务拒绝：质检中/已被他人领走等，可跳过并刷新候选重试；其余鉴权/HTTP/网络错误仍按致命错误中断
+  function isRejectableClaim(msg) {
+    return /无法领取|不可领取|质检中|已被|已领取|重复领取|状态不允许|当前状态/.test(String(msg || ""));
+  }
+
+  async function submitClaim(token, ids) {
+    const batchSize = Math.max(1, Number(CFG.claimBatchSize) || DEFAULT_CONFIG.claimBatchSize);
+    const url = CFG.claimApi || DEFAULT_CONFIG.claimApi;
+    let done = 0, batches = 0;
+    const rejected = [];
+    let lastMsg = "";
+    for (let i = 0; i < ids.length; i += batchSize) {
+      const chunk = ids.slice(i, i + batchSize);
+      claimSetMsg(`正在提交领取… 第 ${batches + 1} 批（${i + 1}–${Math.min(i + chunk.length, ids.length)} / ${ids.length}）`);
+      try {
+        await sacpPost(token, url, { dataType: 2, datasetIds: chunk });
+      } catch (e) {
+        const msg = e && e.message ? e.message : String(e);
+        // 鉴权失效 / HTTP 状态 / 网络异常，或未识别的报错：按致命错误向上中断
+        if (/^(401|403|HTTP \d)/.test(msg) || !isRejectableClaim(msg)) {
+          throw new Error(`第 ${batches + 1} 批失败（此前已提交 ${done} 条）：${msg}`);
+        }
+        // 业务拒绝：整批丢弃，解析出的被拒 id 记入黑名单，交由上层刷新候选后重试
+        const m = String(msg).match(/(\d{10,})/);
+        if (m) CLAIM_SKIP_IDS.add(m[1]);
+        chunk.forEach(id => rejected.push(String(id)));
+        lastMsg = msg;
+        continue;
+      }
+      done += chunk.length;
+      batches++;
+    }
+    return { done, batches, rejected, msg: lastMsg };
+  }
+  function resetClaimConfirm() {
+    CLAIM_PENDING = null;
+    const box = $("claimConfirm");
+    if (box) box.hidden = true;
+  }
+  function renderClaimCounts() {
+    const cd = $("cntDriving"), cp = $("cntParking");
+    if (cd) cd.textContent = "可用 " + (CLAIM_COUNTS.driving == null ? "--" : CLAIM_COUNTS.driving) + " 条";
+    if (cp) cp.textContent = "可用 " + (CLAIM_COUNTS.parking == null ? "--" : CLAIM_COUNTS.parking) + " 条";
+  }
+  async function refreshClaimCounts(silent) {
+    if (CLAIM_COUNT_BUSY) return false;
+    const token = getToken();
+    if (!token) {
+      if (!silent) claimSetMsg("请先粘贴或自动获取 TOKEN", "err");
+      return false;
+    }
+    const scope = claimScopeVal();
+    const btn = $("claimRefresh");
+    CLAIM_COUNT_BUSY = true;
+    if (!silent) {
+      if (btn) btn.disabled = true;
+      claimSetMsg("正在查询行车集 / 泊车集库存…");
+    }
+    try {
+      const [d, p] = await Promise.all([
+        queryClaimTotal(token, "driving", scope),
+        queryClaimTotal(token, "parking", scope)
+      ]);
+      CLAIM_COUNTS = { driving: d, parking: p };
+      CLAIM_COUNTS_LOADED = true;
+      renderClaimCounts();
+      $("claimPoolInfo").textContent = "库存更新 " + new Date().toLocaleTimeString();
+      if (!silent) claimSetMsg(`库存已更新：行车集 ${d} 条，泊车集 ${p} 条`, "ok");
+      return true;
+    } catch (e) {
+      CLAIM_COUNTS_LOADED = false;
+      if (!silent) claimSetMsg("查询库存失败：" + (e && e.message ? e.message : e), "err");
+      return false;
+    } finally {
+      CLAIM_COUNT_BUSY = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+  // 自动刷新：弹窗打开时每 30 秒只查两条 total（pageSize=1），切后台/关闭弹窗自动停
+  function syncClaimAuto() {
+    if (CLAIM_AUTO_TIMER) { clearInterval(CLAIM_AUTO_TIMER); CLAIM_AUTO_TIMER = null; }
+    const cb = $("claimAuto");
+    if (!cb || !cb.checked) return;
+    CLAIM_AUTO_TIMER = setInterval(() => {
+      if (document.hidden) return;
+      const claimPanel = $("panelClaim");
+      if (claimPanel && claimPanel.hidden) return;
+      if ($("claimConfirmBtn") && $("claimConfirmBtn").disabled) return;
+      refreshClaimCounts(true);
+    }, 30000);
+  }
+  function syncClaimPresets() {
+    const n = parseInt($("claimCount").value, 10);
+    document.querySelectorAll("#claimPresets .claim-preset").forEach(b => {
+      b.classList.toggle("active", Number(b.getAttribute("data-n")) === n);
+    });
+  }
+  function setClaimCount(n) {
+    $("claimCount").value = String(n);
+    syncClaimPresets();
+    resetClaimConfirm();
+    try { if (autoGoalValue() === "amount") saveAutoGoalPref(); } catch (e) {}
+  }
+  function fallbackCopyText(text) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) {}
+    ta.remove();
+    if (!ok) throw new Error("浏览器不允许自动复制，请手动复制");
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(() => fallbackCopyText(text));
+    }
+    return Promise.resolve().then(() => fallbackCopyText(text));
+  }
+
+  $("claimTypeBox").addEventListener("click", (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest(".claim-type") : null;
+    if (!btn) return;
+    CLAIM_TYPE = btn.getAttribute("data-type") === "parking" ? "parking" : "driving";
+    document.querySelectorAll("#claimTypeBox .claim-type").forEach(b => b.classList.toggle("active", b === btn));
+    resetClaimConfirm();
+    claimSetMsg("");
+    const c = CLAIM_COUNTS[CLAIM_TYPE];
+    $("claimPoolInfo").textContent = c == null ? "" : `${CLAIM_TYPES[CLAIM_TYPE].name}可用 ${c} 条`;
+  });
+
+  $("claimRefresh").addEventListener("click", () => { refreshClaimCounts(false); });
+
+  $("claimPresets").addEventListener("click", (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest(".claim-preset") : null;
+    if (!btn) return;
+    setClaimCount(Number(btn.getAttribute("data-n")) || 100);
+    claimSetMsg("");
+  });
+
+  async function copyLastClaimNames(msgEl) {
+    if (!CLAIM_LAST_NAMES.length) return;
+    try {
+      await copyText(CLAIM_LAST_NAMES.join("\r\n"));
+      if (msgEl) msgEl.textContent = `已复制 ${CLAIM_LAST_NAMES.length} 个名称 ✓`;
+    } catch (e) {
+      if (msgEl) msgEl.textContent = "复制失败：" + (e && e.message ? e.message : e);
+    }
+  }
+  $("claimCopyNames").addEventListener("click", () => copyLastClaimNames($("claimCopyMsg")));
+  const guardCopyNamesBtn = $("claimGuardCopyNames");
+  if (guardCopyNamesBtn) guardCopyNamesBtn.addEventListener("click", () => copyLastClaimNames($("claimGuardCopyMsg")));
+
+  async function executeClaim(p) {
+    const info = CLAIM_TYPES[p.type];
+    const token = getToken();
+    if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); resetClaimConfirm(); return; }
+    $("claimConfirmBtn").disabled = true;
+    $("claimBtn").disabled = true;
+    $("claimRefresh").disabled = true;
+    try {
+      claimSetMsg("正在拉取" + info.name + "中间扩散数据…");
+      let got = 0, passed = 0, after = null, guard = 0;
+      const names = [];
+      const targetCount = Math.min(p.count, Number(p.available) || p.count);
+      while (got < targetCount && guard < 20) {
+        guard++;
+        let total = await queryClaimTotal(token, p.type, p.scope);
+        CLAIM_COUNTS[p.type] = total;
+        renderClaimCounts();
+        if (total <= 0) break;
+        const needNow = targetCount - got;
+        const r = await fetchClaimItems(token, p.type, p.scope, Math.min(needNow, total), total);
+        if (!r.items.length) break;
+        if (passed === 0) {
+          if (r.range && !r.range.whole) {
+            claimSetMsg(`已从库存中间点（第 ${r.range.center + 1} 条）向两侧选取，准备提交 ${r.items.length} 条；`);
+          }
+          if (r.range && r.range.whole) {
+            claimSetMsg(`库存少于申请数量，按当前实际剩余领取 ${r.items.length} 条；`);
+          }
+        } else {
+          claimSetMsg(`检测到仍有剩余数据，继续补领 ${r.items.length} 条…`);
+        }
+        const res = await submitClaim(token, r.items.map(x => x.id));
+        passed += res.done;
+        r.items.forEach(x => { if (x.name) names.push(x.name); });
+        try { after = await queryClaimTotal(token, p.type, p.scope); } catch (e) { after = null; }
+        let delta = res.done;
+        if (after != null) {
+          delta = Math.max(0, Math.min(res.done, total - after));
+          CLAIM_COUNTS[p.type] = after;
+          renderClaimCounts();
+        }
+        if (delta <= 0) break;
+        got += delta;
+        if (got >= targetCount) break;
+        if (after != null && after <= 0) break;
+        await sleep(400);
+      }
+      CLAIM_LAST_NAMES = names;
+      if (CLAIM_LAST_NAMES.length) {
+        $("claimCopyRow").hidden = false;
+        $("claimCopyNames").textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
+        $("claimCopyMsg").textContent = "";
+      }
+      if (got <= 0) throw new Error(`未领取到${info.name}数据，已取消（未提交成功）`);
+      try {
+        const other = p.type === "driving" ? "parking" : "driving";
+        CLAIM_COUNTS[other] = await queryClaimTotal(token, other, p.scope);
+        renderClaimCounts();
+      } catch (e) {}
+      $("claimPoolInfo").textContent = `${info.name}可用 ${after != null ? after : (CLAIM_COUNTS[p.type] == null ? "--" : CLAIM_COUNTS[p.type])} 条`;
+      const clampTip = p.requested > got ? `（申请 ${p.requested} 条，受库存${p.cap > 0 ? "或账号硬上限" : ""}按实领 ${got}）` : "";
+      const mineTip = p.mineTotal != null ? `；领后账号合计约 ${p.mineTotal + got} 条（以台账为准${p.cap > 0 ? `，硬顶 ${p.cap}` : "，未设硬上限"}）` : "";
+      claimSetMsg(`已领取 ${got} 条${info.name}✓` + (after != null ? `，${info.name}剩余 ${after} 条` : "") + (passed > got ? `（已提交 ${passed} 条）` : "") + clampTip + mineTip, "ok");
+      resetClaimConfirm();
+    } catch (e) {
+      claimSetMsg("领取失败：" + (e && e.message ? e.message : e), "err");
+      resetClaimConfirm();
+    } finally {
+      $("claimConfirmBtn").disabled = false;
+      $("claimBtn").disabled = false;
+      $("claimRefresh").disabled = false;
+    }
+  }
+
+  // 自动领取口径偏好：goal=target 贴账号目标总量；goal=amount 按本次领取条数
+  const AUTO_GOAL_KEY = "sacp_auto_goal_v307";
+  function autoGoalValue() {
+    const checked = document.querySelector("input[name='claimAutoGoal']:checked");
+    return checked && checked.value === "amount" ? "amount" : "target";
+  }
+  function syncAutoGoalUI() {
+    const goal = autoGoalValue();
+    const t = $("claimAutoTarget");
+    if (t) t.disabled = goal !== "target";
+    // v3.0.12：按条数模式不再有独立输入框，总条数与手动共用 #claimCount，这里只切换启动按钮文案。
+    const startBtn = $("claimAutoStart");
+    if (startBtn) startBtn.textContent = goal === "amount" ? "开始按条数领取" : "开始补到目标";
+  }
+  function saveAutoGoalPref() {
+    try {
+      const countEl = $("claimCount");
+      const amount = countEl ? parseInt(countEl.value, 10) : NaN;
+      localStorage.setItem(AUTO_GOAL_KEY, JSON.stringify({
+        goal: autoGoalValue(),
+        amount: Number.isFinite(amount) && amount > 0 ? amount : 200
+      }));
+    } catch (e) {}
+  }
+
+  // 读取并校验自动领取表单（本地运行与后台挂机启动共用）
+  function readAutoClaimForm() {
+    const token = getToken();
+    if (!token) return { error: "请先粘贴或自动获取 TOKEN" };
+    const lim = claimLimits(); // high 与「自动水位」共用；cap=0 不封顶
+    const goal = autoGoalValue();
+    // v3.0.12：按条数总目标与手动「直接领取」共用 #claimCount；count 仍是每轮提交基准（接口单批上限内）。
+    const countEl = $("claimCount");
+    const amount = countEl ? parseInt(countEl.value, 10) : NaN;
+    if (goal === "amount" && !(amount > 0)) return { error: "按条数领取时，请在上方填写正整数的领取条数" };
+    // count=每轮提交基准（固定 200），target 为进度分母；字段保留以兼容旧扩展壳协议（要求正数）。
+    return {
+      token,
+      cfg: {
+        type: CLAIM_TYPE, scope: claimScopeVal(),
+        high: lim.high, cap: lim.cap,
+        goal, amount: goal === "amount" ? amount : 0,
+        count: 200, target: goal === "amount" ? amount : lim.high
+      }
+    };
+  }
+  // 后台标签：把终态回报给扩展（触发系统通知、写状态）
+  function bgReportDone(status, accumulated, target, msg) {
+    if (!CLAIM_BG.isBgTab) return;
+    if (CLAIM_BG.hbTimer) { clearInterval(CLAIM_BG.hbTimer); CLAIM_BG.hbTimer = null; }
+    bgRequest("sacp-claim-bg-done", {
+      status, accumulated: accumulated || 0, target: target || 0,
+      round: CLAIM_BG.snap.round || 0, msg: msg || ""
+    }, 5000).catch(() => {});
+  }
+  // 后台标签：定时上报进度，并接收扩展的停止指令（下一轮边界生效）
+  function bgStartHeartbeat() {
+    if (!CLAIM_BG.isBgTab) return;
+    if (CLAIM_BG.hbTimer) clearInterval(CLAIM_BG.hbTimer);
+    const beat = async () => {
+      try {
+        const r = await bgRequest("sacp-claim-bg-progress", { ...CLAIM_BG.snap }, 5000);
+        if (r && r.stop) CLAIM_AUTO_STOP = true;
+      } catch (e) {}
+    };
+    beat();
+    CLAIM_BG.hbTimer = setInterval(beat, 2000);
+  }
+
+  async function runAutoClaim() {
+    const form = readAutoClaimForm();
+    if (form.error) {
+      claimAutoSetMsg(form.error, "err");
+      bgReportDone("error", 0, 0, form.error);
+      return;
+    }
+    const token = form.token;
+    const { type, scope, high, cap, goal, amount } = form.cfg;
+    const batch = Number(form.cfg.count) || 200;
+    const info = CLAIM_TYPES[type];
+    CLAIM_AUTO_RUNNING = true;
+    CLAIM_AUTO_STOP = false;
+    CLAIM_LAST_NAMES = [];
+    CLAIM_BG.endReason = "";
+    CLAIM_BG.mode = "count";
+    bgSync({
+      status: "running", mode: "count", goal, type,
+      target: goal === "amount" ? amount : high,
+      accumulated: 0, round: 0,
+      msg: goal === "amount" ? `开始按条数自动领取（本次目标 ${amount} 条）…` : "开始自动补领…",
+      cls: ""
+    });
+    if (CLAIM_BG.isBgTab) bgStartHeartbeat();
+    syncClaimAuthUI();
+    $("claimBtn").disabled = true;
+    $("claimRefresh").disabled = true;
+    setClaimControlsDisabled(true);
+
+    let accumulated = 0;
+    let round = 0;
+    let stale = 0;
+    let waiting = false;   // v3.0.10：无货/延迟等待态，避免循环顶部“尝试中”文案反复覆盖等待提示
+    let waitSince = 0;     // 连续等待起点，提示按秒低频变化，而不是轮次数字每 0.5s 跳
+    let inflight = 0;   // 已提交但本人合计台账尚未反映的“在途”数量，防止到账延迟时重复领
+    let lastMine = null;
+    let planned = null; // 预计补领空间，仅用于进度分母 / 通知展示
+    // v3.0.9：按用户要求取消“连续 N 轮无货自动停止”，无货/未扣库存时持续等待重试，
+    // 直到领够目标、触发硬顶、接口失败或用户手动停止；stale 仅用于显示连续等待轮数。
+    // 快速累计口径（未设正数硬顶时）：启动只查一次当前合计作为基数，之后按每批实际到账
+    // delta 累加凑缺口，循环中不再每轮查账号余量；末批按剩余收窄，台账延迟也不易超领。
+    // 显式设置正数硬上限 cap 时，保留每轮实时余量 + 在途修正的保守路径。
+    const fastAccum = !(cap > 0);
+    let baseMine = 0;
+    let totalWanted = 0;
+    let reportTarget = goal === "amount" ? amount : high;
+    try {
+      if (fastAccum) {
+        try {
+          const pair0 = await queryMyTotalPair(token);
+          baseMine = pair0.total;
+        } catch (e) { CLAIM_BG.endReason = "error"; throw e; }
+        if (goal === "amount") {
+          totalWanted = Math.max(0, Math.floor(amount));
+        } else if (baseMine >= high) {
+          CLAIM_BG.endReason = "reached";
+          totalWanted = 0;
+          planned = 0;
+          reportTarget = 0;
+          bgSync({ target: 0 });
+          claimAutoSetMsg(`当前合计约 ${baseMine} 条，已达目标 ${high}，无需补领 ✓`, "ok");
+          return;
+        } else {
+          totalWanted = Math.max(1, Math.floor(high - baseMine));
+        }
+        planned = totalWanted;
+        reportTarget = totalWanted;
+        bgSync({ target: totalWanted });
+        claimAutoSetMsg(goal === "amount"
+          ? `按条数领取：本次目标 ${totalWanted} 条，开始…`
+          : `起始合计 ${baseMine} 条，目标 ${high}，约需补 ${totalWanted} 条，开始…`);
+      }
+      while (!CLAIM_AUTO_STOP) {
+        let want = 0;
+        let est = null, mine = null, dMine = null, pMine = null;
+        if (fastAccum) {
+          // 纯累计：剩余 = 本次计划总数 − 已实际到账；不查账号余量、不依赖在途估算。
+          const remain = Math.max(0, Math.floor(totalWanted - accumulated));
+          if (remain < 1) {
+            CLAIM_BG.endReason = "reached";
+            claimAutoSetMsg(goal === "amount"
+              ? `本次已累计领取 ${accumulated} 条，达到设定数量 ${totalWanted}，自动领取停止 ✓`
+              : `已累计补领 ${accumulated} 条（${baseMine} 起，约至 ${baseMine + accumulated}），贴近目标 ${high}，自动领取停止 ✓`, "ok");
+            break;
+          }
+          want = Math.min(batch, remain);
+          if (!waiting) claimAutoSetMsg(goal === "amount"
+            ? `按条数领取：已领 ${accumulated}/${totalWanted} 条，本轮按${info.name}库存最多领 ${want} 条…`
+            : `起始 ${baseMine} → 目标 ${high}：已补 ${accumulated}/${totalWanted} 条，本轮按${info.name}库存最多领 ${want} 条…`);
+        } else {
+          // 保守路径（cap>0）：每轮先核对行车+泊车合计，并用合计增量核销在途。
+          try {
+            const pair = await queryMyTotalPair(token);
+            dMine = pair.driving; pMine = pair.parking; mine = pair.total;
+          } catch (e) { CLAIM_BG.endReason = "error"; throw e; }
+
+          if (inflight > 0 && lastMine != null) {
+            const grown = mine - lastMine;
+            if (grown > 0) inflight = Math.max(0, inflight - grown);
+          }
+          if (goal === "target" && mine >= high) inflight = 0;
+          lastMine = mine;
+          est = mine + inflight; // 保守预估：当前合计 + 尚未到账的已领数量
+          if (goal === "target" && planned == null) {
+            planned = Math.max(1, high - mine);
+            bgSync({ target: planned });
+          }
+
+          // cap=0 表示不设硬上限；仅在用户显式填正数时按账号总量裁剪。
+          const room = cap > 0 ? Math.floor(cap - est) : Infinity;
+          if (cap > 0 && room < 1) {
+            CLAIM_BG.endReason = "reached";
+            claimAutoSetMsg(`账号预估合计约 ${est} 条，已到硬上限 ${cap}，自动领取停止`, "ok");
+            break;
+          }
+
+          // 两种停止口径：target=贴目标总量（gap 已扣在途，末批收窄）；amount=按累计条数。
+          if (goal === "amount") {
+            const remain = Math.max(0, Math.floor(amount - accumulated));
+            if (remain < 1) {
+              CLAIM_BG.endReason = "reached";
+              claimAutoSetMsg(`本次已累计领取 ${accumulated} 条，达到设定数量 ${amount}，自动领取停止 ✓`, "ok");
+              break;
+            }
+            want = Math.min(batch, room, remain);
+            if (!waiting) claimAutoSetMsg(`按条数领取：本次已领 ${accumulated}/${amount} 条，本轮按${info.name}库存最多领 ${want} 条（硬顶 ${cap}）…`);
+          } else {
+            if (est >= high) {
+              CLAIM_BG.endReason = "reached";
+              claimAutoSetMsg(`账号合计约 ${est} 条（行车${dMine}/泊车${pMine}${inflight > 0 ? `，在途${inflight}` : ""}），已到目标 ${high}，自动补领停止 ✓`, "ok");
+              break;
+            }
+            const gap = Math.max(0, Math.floor(high - est));
+            if (gap < 1) {
+              CLAIM_BG.endReason = "reached";
+              claimAutoSetMsg(`账号预估合计约 ${est} 条，已贴近目标 ${high}，自动补领停止 ✓`, "ok");
+              break;
+            }
+            want = Math.min(batch, room, gap);
+            if (!waiting) claimAutoSetMsg(`合计 ${mine}${inflight > 0 ? `（在途${inflight}，预估${est}）` : ""} 低于目标 ${high}（还差约 ${gap} 条），按${info.name}库存补领，本轮最多 ${want} 条（硬顶 ${cap}）…`);
+          }
+        }
+        if (want < 1) {
+          CLAIM_BG.endReason = "reached";
+          claimAutoSetMsg(`当前可领空间为 0，自动领取停止（本次累计 ${accumulated}）`, "ok");
+          break;
+        }
+        const progressCtx = fastAccum
+          ? `累计 ${accumulated}/${totalWanted}`
+          : `合计约 ${est}/${high}，累计 ${accumulated}`;
+
+        const total = await queryClaimTotal(token, type, scope);
+        CLAIM_COUNTS[type] = total;
+        renderClaimCounts();
+        $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
+        if (total <= 0) {
+          stale++;
+          if (!waiting) { waiting = true; waitSince = Date.now(); }
+          const waitSec = Math.floor((Date.now() - waitSince) / 1000);
+          claimAutoSetMsg(`${info.name}暂无可领取数据，持续等待中 ${waitSec}s（${progressCtx}）；来货立即重试，不会自动停止，可点「停止」结束。`);
+          await sleep(500);
+          continue;
+        }
+
+        const effective = Math.min(want, total);
+        const r = await fetchClaimItems(token, type, scope, effective, total);
+        if (!r.items.length) {
+          stale++;
+          if (!waiting) { waiting = true; waitSince = Date.now(); }
+          const waitSec = Math.floor((Date.now() - waitSince) / 1000);
+          claimAutoSetMsg(`本轮暂未凑到${info.name}可领取数据，持续等待中 ${waitSec}s（${progressCtx}）；不会自动停止，可点「停止」结束。`);
+          await sleep(500);
+          continue;
+        }
+        const names = r.items.map(x => x.name).filter(Boolean);
+        const res = await submitClaim(token, r.items.map(x => x.id));
+        if (res.rejected && res.rejected.length) {
+          // 业务拒绝（质检中/已被领等）：不记累计，刷新候选后继续重试；坏 id 已在 submitClaim 内入黑名单
+          stale++;
+          if (!waiting) { waiting = true; waitSince = Date.now(); }
+          const waitSec = Math.floor((Date.now() - waitSince) / 1000);
+          claimAutoSetMsg(`部分数据被拒（${res.rejected.length} 条：${res.msg || "当前状态不可领"}），已刷新库存重试 ${waitSec}s；不会自动停止，可点「停止」结束。`);
+          await sleep(500);
+          continue;
+        }
+        let after = null;
+        try { after = await queryClaimTotal(token, type, scope); } catch (e) {}
+        let delta = res.done;
+        if (after != null) {
+          delta = Math.max(0, Math.min(res.done, total - after));
+          CLAIM_COUNTS[type] = after; renderClaimCounts();
+        }
+        if (delta <= 0) {
+          stale++;
+          if (!waiting) { waiting = true; waitSince = Date.now(); }
+          const waitSec = Math.floor((Date.now() - waitSince) / 1000);
+          claimAutoSetMsg(`提交后库存暂未扣除（后端延迟或数据被抢），持续等待中 ${waitSec}s（${progressCtx}）；不会自动停止，可点「停止」结束。`);
+          await sleep(500);
+          continue;
+        }
+        stale = 0;
+        waiting = false;
+        waitSince = 0;
+        accumulated += delta;
+        inflight += delta;
+        round++;
+        bgSync({ accumulated, round });
+        CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(names);
+
+        if (names.length) {
+          $("claimCopyRow").hidden = false;
+          $("claimCopyNames").textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
+          $("claimCopyMsg").textContent = "";
+        }
+
+        let progressText;
+        if (fastAccum) {
+          progressText = goal === "amount"
+            ? `第 ${round} 轮领取 ${delta} 条，本次累计 ${accumulated}/${totalWanted}`
+            : `第 ${round} 轮领取 ${delta} 条，已补 ${accumulated}/${totalWanted}（${baseMine} → 目标 ${high}）`;
+        } else {
+          progressText = goal === "amount"
+            ? `第 ${round} 轮领取 ${delta} 条，本次累计 ${accumulated}/${amount}`
+            : `第 ${round} 轮领取 ${delta} 条，账号合计 ${mine}${inflight > 0 ? `+在途${inflight}` : ""}（预估 ${mine + inflight}/${high}${cap > 0 ? `，硬顶 ${cap}` : ""}），本次累计 ${accumulated}`;
+        }
+        claimAutoSetMsg(progressText, "ok");
+
+        if (CLAIM_AUTO_STOP) { CLAIM_BG.endReason = "stopped"; break; }
+        // 后端可能只扣除了提交数量的一部分：还有剩余就立即补领，不空等
+        if (after != null && after > 0) {
+          await sleep(400);
+          continue;
+        }
+        await sleep(1500);
+      }
+      if (CLAIM_AUTO_STOP) claimAutoSetMsg(`已停止，本次累计领取 ${accumulated} 条`, "");
+    } catch (e) {
+      CLAIM_BG.endReason = "error";
+      claimAutoSetMsg("自动补领失败：" + (e && e.message ? e.message : e), "err");
+    } finally {
+      const bgStatus = CLAIM_BG.endReason || (CLAIM_AUTO_STOP ? "stopped" : "stopped");
+      CLAIM_AUTO_RUNNING = false;
+      CLAIM_AUTO_STOP = false;
+      syncClaimAuthUI();
+      $("claimBtn").disabled = false;
+      $("claimRefresh").disabled = false;
+      setClaimControlsDisabled(false);
+      if (CLAIM_BG.isBgTab) bgReportDone(bgStatus, accumulated, reportTarget, CLAIM_BG.snap.msg);
+    }
+  }
+
+  // ---------- 水位守护：分别监控本人行车/泊车「质检中」余量，低于阈值按批补领 ----------
+  const GUARD_CFG_KEY = "sacp_guard_cfg";
+  function guardLowLine(cfg) { return Math.max(0, cfg.high - cfg.batch); }
+  function readGuardForm() {
+    const token = getToken();
+    if (!token) return { error: "请先粘贴或自动获取 TOKEN" };
+    const high = parseInt($("guardHigh").value, 10);
+    const batch = parseInt($("guardBatch").value, 10);
+    const intervalSec = parseInt($("guardInterval").value, 10);
+    const capParsed = parseInt($("guardCap").value, 10);
+    // 硬上限：显式正数才封顶；0 / 留空 / 非法值一律视为不限制
+    const cap = Number.isFinite(capParsed) && capParsed > 0 ? capParsed : 0;
+    if (!(high > 0)) return { error: "目标水位必须是正整数" };
+    if (!(batch > 0)) return { error: "每批数量必须是正整数" };
+    if (!(intervalSec >= 10)) return { error: "检查间隔至少 10 秒" };
+    if (high <= batch) return { error: "目标水位需大于每批数量（触发线 = 目标水位 − 每批数量）" };
+    if (cap > 0 && cap < high) return { error: "硬上限不能低于目标水位（否则永远补不到目标）；如不需要硬上限请填 0" };
+    return { token, cfg: { mode: "guard", high, batch, intervalSec, cap, type: CLAIM_TYPE, scope: claimScopeVal() } };
+  }
+  // 本人某分类「质检中（qualityStatus=1）」数量；taskTypeCode 必须传单值字符串（数组会 500）
+  async function queryMyDoingTotal(token, typeKey) {
+    const emp = tokenEmployeeNo(token);
+    if (!emp) throw new Error("无法从 TOKEN 解析工号");
+    const info = CLAIM_TYPES[typeKey];
+    const j = await sacpPost(token, CFG.api || DEFAULT_CONFIG.api, {
+      ...BASE_BODY,
+      qualityUser: emp,
+      qualityStatusList: [1],
+      taskTypeCode: info.code,
+      pageNo: 1,
+      pageSize: 1
+    });
+    return Number((j.data || {}).total) || 0;
+  }
+  // 领取阈值：目标水位 high（默认 300）；硬上限 cap 默认 0 = 不封顶。
+  // 仅当用户在「硬上限」显式填写正数时才按 cap 裁剪（建议预留台账延迟/在途缓冲）。
+  function claimLimits() {
+    const readPositive = (id, dft) => {
+      const el = $(id);
+      const v = el ? parseInt(el.value, 10) : NaN;
+      return Number.isFinite(v) && v > 0 ? v : dft;
+    };
+    const high = readPositive("guardHigh", 300);
+    const capEl = $("guardCap");
+    const capRaw = capEl ? parseInt(capEl.value, 10) : NaN;
+    let cap = Number.isFinite(capRaw) && capRaw > 0 ? capRaw : 0; // 0/留空 = 不设硬上限
+    if (cap > 0 && cap < high) cap = high; // 封顶时兜底，避免可领空间为负
+    return { high, cap };
+  }
+  // 本人行车 + 泊车「质检中」合计
+  async function queryMyTotalPair(token) {
+    const [driving, parking] = await Promise.all([
+      queryMyDoingTotal(token, "driving"),
+      queryMyDoingTotal(token, "parking")
+    ]);
+    return { driving, parking, total: driving + parking };
+  }
+  // 单次补一批：中间扩散取数 + 提交（提交内每 200 一片）；公共池空/凑不到返回 reason
+  async function guardTopUp(token, typeKey, scope, want) {
+    const total = await queryClaimTotal(token, typeKey, scope);
+    CLAIM_COUNTS[typeKey] = total;
+    renderClaimCounts();
+    if (total <= 0) return { submitted: 0, poolTotal: 0, reason: "empty" };
+    const need = Math.min(want, total);
+    const r = await fetchClaimItems(token, typeKey, scope, need, total);
+    if (!r.items.length) return { submitted: 0, poolTotal: total, reason: "no-items" };
+    const res = await submitClaim(token, r.items.map(x => x.id));
+    return { submitted: res.done, poolTotal: total, names: r.items.map(x => x.name).filter(Boolean), rejected: res.rejected || [], msg: res.msg || "" };
+  }
+  // 可被停止快速打断的等待（每 300ms 检查一次）
+  function guardSleep(ms) {
+    return new Promise(resolve => {
+      const t0 = Date.now();
+      (function tick() {
+        if (CLAIM_AUTO_STOP || Date.now() - t0 >= ms) resolve();
+        else setTimeout(tick, 300);
+      })();
+    });
+  }
+  async function runGuardClaim(cfg0) {
+    let token, cfg;
+    if (cfg0 && cfg0.mode === "guard") {
+      token = getToken();
+      cfg = cfg0;
+    } else {
+      const form = readGuardForm();
+      if (form.error) { guardSetMsg(form.error, "err"); bgReportDone("error", 0, 0, form.error); return; }
+      token = form.token; cfg = form.cfg;
+    }
+    if (!token) { const e = "请先粘贴或自动获取 TOKEN"; guardSetMsg(e, "err"); bgReportDone("error", 0, 0, e); return; }
+    const low = guardLowLine(cfg);
+    CLAIM_AUTO_RUNNING = true;
+    CLAIM_AUTO_STOP = false;
+    CLAIM_LAST_NAMES = [];
+    CLAIM_BG.mode = "guard";
+    CLAIM_BG.endReason = "";
+    bgSync({ status: "running", mode: "guard", target: cfg.high, accumulated: 0, round: 0, msg: "水位守护启动…", cls: "" });
+    if (CLAIM_BG.isBgTab) bgStartHeartbeat();
+    syncClaimAuthUI();
+    $("claimBtn").disabled = true;
+    $("claimRefresh").disabled = true;
+    setClaimControlsDisabled(true);
+
+    const cap = Number(cfg.cap) > 0 ? Number(cfg.cap) : 0; // 0 = 不设硬上限，仅按每批数量补领
+    const fillType = CLAIM_TYPES[cfg.type] ? cfg.type : "driving";
+    const fillInfo = CLAIM_TYPES[fillType];
+    // inflight：已提交但合计台账尚未反映的“在途”数量，防止到账延迟时重复领导致超上限
+    let inflight = 0;
+    let lastTotal = null;
+    let totalFilled = 0, cycle = 0;
+    try {
+      while (!CLAIM_AUTO_STOP) {
+        cycle++;
+        const parts = [];
+
+        // 合计口径：行车 + 泊车本人质检中总数
+        let dMine, pMine;
+        try {
+          [dMine, pMine] = await Promise.all([
+            queryMyDoingTotal(token, "driving"),
+            queryMyDoingTotal(token, "parking")
+          ]);
+        } catch (e) { CLAIM_BG.endReason = "error"; throw e; }
+        const totalMine = dMine + pMine;
+
+        // 用合计增量核销在途；已回到触发线上方则直接视为全部到账（保守方向：宁少领不超领）
+        if (inflight > 0) {
+          if (lastTotal != null) {
+            const grown0 = totalMine - lastTotal;
+            if (grown0 > 0) inflight = Math.max(0, inflight - grown0);
+          }
+          if (totalMine > low) inflight = 0;
+        }
+        lastTotal = totalMine;
+        const est = totalMine + inflight; // 保守预估：当前合计 + 尚未到账的已领数量
+        parts.push(`行车${dMine}/泊车${pMine}，合计${totalMine}${inflight > 0 ? `（在途${inflight}）` : ""}`);
+
+        if (est <= low) {
+          // 硬上限裁剪（cap=0 时不封顶）：按最保守估计，本批提交后合计也不超过 cap
+          const room = cap > 0 ? Math.floor(cap - est) : Infinity;
+          const want = Math.min(cfg.batch, room);
+          if (cap > 0 && want < 1) {
+            parts.push(`预估约${est}条/达上限${cap}`);
+            guardSetMsg(`合计预估约 ${est} 条，已达硬上限 ${cap}，本轮不再补领（累计补领 ${totalFilled}）`, "");
+          } else {
+            guardSetMsg(`合计余量 ${totalMine}${inflight > 0 ? `（另有在途${inflight}）` : ""} ≤ 触发线 ${low}，按上方选中的${fillInfo.name}补领 ${want} 条${cap > 0 ? `（硬上限 ${cap}）` : ""}…`, "");
+            try {
+              const up = await guardTopUp(token, fillType, cfg.scope, want);
+              if (up.submitted > 0) {
+                totalFilled += up.submitted;
+                inflight += up.submitted;
+                if (up.names && up.names.length) {
+                  CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(up.names);
+                  const gRow = $("claimGuardCopyRow");
+                  if (gRow) {
+                    gRow.hidden = false;
+                    const gBtn = $("claimGuardCopyNames");
+                    if (gBtn) gBtn.textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
+                    const gMsg = $("claimGuardCopyMsg");
+                    if (gMsg) gMsg.textContent = "";
+                  }
+                }
+                await sleep(1500); // 等领取记录落库后复查合计水位
+                let afterTotal = null;
+                try {
+                  const [ad, ap] = await Promise.all([
+                    queryMyDoingTotal(token, "driving"),
+                    queryMyDoingTotal(token, "parking")
+                  ]);
+                  afterTotal = ad + ap;
+                } catch (e) {}
+                if (afterTotal != null) {
+                  const grown = Math.max(0, afterTotal - totalMine);
+                  inflight = Math.max(0, inflight - grown);
+                  lastTotal = afterTotal;
+                }
+                parts.push(`提交${up.submitted}${afterTotal == null ? "" : `，合计约${afterTotal}`}${inflight > 0 ? `，在途${inflight}` : ""}`);
+                guardSetMsg(`第${cycle}轮 ${fillInfo.name}提交 ${up.submitted} 条，当前合计待做约 ${afterTotal == null ? est + up.submitted : afterTotal} 条；累计补领 ${totalFilled}`, "ok");
+              } else if (up.rejected && up.rejected.length) {
+                parts.push(`${fillInfo.name}${up.rejected.length}条被拒`);
+                guardSetMsg(`部分数据被拒（${up.rejected.length} 条：${up.msg || "当前状态不可领"}），下个周期刷新后再试；累计补领 ${totalFilled}`, "");
+              } else {
+                parts.push(`${fillInfo.name}暂无可领`);
+                guardSetMsg(`合计余量偏低，但当前选中的${fillInfo.name}公共池暂无可领数据，下个周期再试；如需换车型，请停止后在上方改选再开启（累计补领 ${totalFilled}）`, "");
+              }
+            } catch (e) { CLAIM_BG.endReason = "error"; throw e; }
+          }
+        }
+
+        if (CLAIM_AUTO_STOP) { CLAIM_BG.endReason = "stopped"; break; }
+        bgSync({ round: cycle, accumulated: totalFilled });
+        await guardSleep(cfg.intervalSec * 1000);
+        if (!CLAIM_AUTO_STOP) {
+          guardSetMsg(`第 ${cycle} 轮巡检：${parts.join("，")}；触发线 ${low}，${cfg.intervalSec}s 后再查（累计补领 ${totalFilled}）`, "");
+        }
+      }
+      if (CLAIM_AUTO_STOP) guardSetMsg(`守护已停止，本次累计补领 ${totalFilled} 条`, "");
+    } catch (e) {
+      CLAIM_BG.endReason = "error";
+      guardSetMsg("水位守护失败：" + (e && e.message ? e.message : e), "err");
+    } finally {
+      const bgStatus = CLAIM_BG.endReason || "stopped";
+      CLAIM_AUTO_RUNNING = false;
+      CLAIM_AUTO_STOP = false;
+      CLAIM_BG.mode = "count";
+      syncClaimAuthUI();
+      $("claimBtn").disabled = false;
+      $("claimRefresh").disabled = false;
+      setClaimControlsDisabled(false);
+      if (CLAIM_BG.isBgTab) bgReportDone(bgStatus, totalFilled, cfg.high, CLAIM_BG.snap.msg);
+    }
+  }
+
+  $("claimBtn").addEventListener("click", async () => {
+    const token = getToken();
+    if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
+    const n = parseInt($("claimCount").value, 10);
+    if (!(n > 0)) { claimSetMsg("领取数量必须是正整数", "err"); return; }
+    const type = CLAIM_TYPE, info = CLAIM_TYPES[type], scope = claimScopeVal();
+    const { high, cap } = claimLimits();
+    resetClaimConfirm();
+    $("claimBtn").disabled = true;
+    claimSetMsg("正在核对账号质检中余量与" + info.name + "库存…");
+    try {
+      let mine;
+      try {
+        mine = await queryMyTotalPair(token);
+      } catch (e) {
+        // 查不到本人余量就无法保证不超上限：安全优先，阻断本次提交
+        claimSetMsg("领取中止：无法获取账号质检中合计（" + (e && e.message ? e.message : e) + "），为避免超领未提交，请重试。", "err");
+        return;
+      }
+      if (mine.total >= high) {
+        claimSetMsg(`当前行车${mine.driving}/泊车${mine.parking}，合计 ${mine.total} 条已达目标水位 ${high}，手动领取被拦截；如确需继续领取，请在下方调高「目标水位」后再试（硬上限已默认不限制）。`, "err");
+        return;
+      }
+      const room = cap > 0 ? Math.floor(cap - mine.total) : Infinity;
+      if (cap > 0 && room < 1) {
+        claimSetMsg(`账号合计 ${mine.total} 条已达硬上限 ${cap}，不能再领；如需放开可把硬上限改为 0。`, "err");
+        return;
+      }
+      const total = await queryClaimTotal(token, type, scope);
+      CLAIM_COUNTS[type] = total;
+      renderClaimCounts();
+      $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
+      if (total <= 0) { claimSetMsg(`${info.name}当前没有可领取的数据`, "err"); return; }
+      const effectiveCount = Math.min(n, room, total);
+      if (effectiveCount < 1) { claimSetMsg("当前可领取数量为 0（库存不足或触发硬上限），未提交。", "err"); return; }
+      CLAIM_PENDING = {
+        type, scope, count: effectiveCount, requested: n, available: total,
+        mineTotal: mine.total, cap
+      };
+      await executeClaim(CLAIM_PENDING);
+    } catch (e) {
+      claimSetMsg("核对失败：" + (e && e.message ? e.message : e), "err");
+    } finally {
+      $("claimBtn").disabled = false;
+    }
+  });
+
+  $("claimConfirmBtn").addEventListener("click", async () => {
+    if (CLAIM_PENDING) await executeClaim(CLAIM_PENDING);
+  });
+
+  $("claimCancelBtn").addEventListener("click", () => {
+    resetClaimConfirm();
+    claimSetMsg("已取消", "");
+  });
+  $("claimAutoStart").addEventListener("click", async () => {
+    // 后台执行标签内，或未勾选后台挂机：走本页循环
+    if (CLAIM_BG.isBgTab || !bgPrefOn()) { runAutoClaim(); return; }
+    // 勾选后台挂机：校验后让扩展另开后台标签承接
+    const form = readAutoClaimForm();
+    if (form.error) { claimAutoSetMsg(form.error, "err"); return; }
+    claimAutoSetMsg("正在打开监控小窗…");
+    try {
+      const r = await bgRequest("sacp-claim-bg-start", Object.assign({ mode: "count" }, form.cfg), 8000);
+      if (!r || !r.ok) throw new Error((r && r.error) || "扩展返回失败");
+      try { sessionStorage.setItem("sacp_bg_watching", "1"); } catch (e) {}
+      CLAIM_BG.mode = "count";
+      CLAIM_BG.mirror = true;
+      CLAIM_AUTO_RUNNING = true;
+      syncClaimAuthUI();
+      $("claimBtn").disabled = true;
+      $("claimRefresh").disabled = true;
+      setClaimControlsDisabled(true);
+      claimAutoSetMsg("监控小窗已启动：可关闭本弹窗，领取会在独立小窗继续，可最小化；达到目标或异常停止时会系统通知。", "ok");
+      bgStopPolling();
+      CLAIM_BG.pollTimer = setInterval(bgRefreshMirror, 2000);
+    } catch (e) {
+      CLAIM_AUTO_RUNNING = false;
+      syncClaimAuthUI();
+      claimAutoSetMsg("后台挂机需新版扩展支持，请在 edge://extensions 重新加载扩展后再试；本次未启动。也可取消「后台挂机」直接在弹窗内运行。（" + (e && e.message ? e.message : e) + "）", "err");
+    }
+  });
+
+  // 水位守护开始：同样支持后台标签 / 弹窗内两种运行方式
+  $("claimGuardStart").addEventListener("click", async () => {
+    if (CLAIM_BG.isBgTab || !bgPrefOn()) { runGuardClaim(); return; }
+    const form = readGuardForm();
+    if (form.error) { guardSetMsg(form.error, "err"); return; }
+    guardSetMsg("正在打开守护监控小窗…");
+    try {
+      const r = await bgRequest("sacp-claim-bg-start", form.cfg, 8000);
+      if (!r || !r.ok) throw new Error((r && r.error) || "扩展返回失败");
+      try { sessionStorage.setItem("sacp_bg_watching", "1"); } catch (e) {}
+      CLAIM_BG.mode = "guard";
+      CLAIM_BG.mirror = true;
+      CLAIM_AUTO_RUNNING = true;
+      syncClaimAuthUI();
+      $("claimBtn").disabled = true;
+      $("claimRefresh").disabled = true;
+      setClaimControlsDisabled(true);
+      guardSetMsg("后台水位守护已启动：可关闭本弹窗，余量低于阈值会自动补领，停止 / 异常时系统通知。", "ok");
+      bgStopPolling();
+      CLAIM_BG.pollTimer = setInterval(bgRefreshMirror, 2000);
+    } catch (e) {
+      CLAIM_AUTO_RUNNING = false;
+      syncClaimAuthUI();
+      guardSetMsg("后台守护需 2.5.0 及以上版扩展，请在 edge://extensions 重新加载扩展后再试；本次未启动。也可取消「后台挂机」在弹窗内运行。（" + (e && e.message ? e.message : e) + "）", "err");
+    }
+  });
+
+  // 停止：弹窗镜像后台任务时通知扩展；本地 / 后台标签内直接置停止标志
+  async function requestClaimStop() {
+    if (!CLAIM_BG.isBgTab && CLAIM_BG.mirror) {
+      try { await bgRequest("sacp-claim-bg-stop", {}, 4000); } catch (e) {}
+      (CLAIM_BG.mode === "guard" ? guardSetMsg : claimAutoSetMsg)("已通知监控窗停止，等待当前请求结束…", "");
+      return;
+    }
+    CLAIM_AUTO_STOP = true;
+    claimAutoSetMsg("正在停止自动领取…", "");
+    guardSetMsg("正在停止守护…", "");
+  }
+  $("claimAutoStop").addEventListener("click", requestClaimStop);
+  $("claimGuardStop").addEventListener("click", requestClaimStop);
+  $("claimScopeBox").addEventListener("change", () => {
+    resetClaimConfirm();
+    CLAIM_COUNTS = { driving: null, parking: null };
+    CLAIM_COUNTS_LOADED = false;
+    renderClaimCounts();
+    $("claimPoolInfo").textContent = "";
+    claimSetMsg("");
+  });
+  $("claimCount").addEventListener("input", () => {
+    syncClaimPresets();
+    resetClaimConfirm();
+    try { if (autoGoalValue() === "amount") saveAutoGoalPref(); } catch (e) {}
+  });
+  const claimAutoCb = $("claimAuto");
+  if (claimAutoCb) {
+    try { if (localStorage.getItem(CLAIM_AUTO_KEY) === "0") claimAutoCb.checked = false; } catch (e) {}
+    claimAutoCb.addEventListener("change", () => {
+      try { localStorage.setItem(CLAIM_AUTO_KEY, claimAutoCb.checked ? "1" : "0"); } catch (e) {}
+      syncClaimAuto();
+    });
+  }
+
+  // ---------- 后台挂机：弹窗状态镜像 + 后台标签自启动 ----------
+  function bgStopPolling() {
+    if (CLAIM_BG.pollTimer) { clearInterval(CLAIM_BG.pollTimer); CLAIM_BG.pollTimer = null; }
+  }
+  function bgSetLocalRunning(running) {
+    CLAIM_BG.mirror = running;
+    CLAIM_AUTO_RUNNING = running;
+    syncClaimAuthUI();
+    const b = $("claimBtn"), r = $("claimRefresh");
+    if (b) b.disabled = running;
+    if (r) r.disabled = running;
+    setClaimControlsDisabled(running);
+  }
+  // 弹窗轮询扩展里的后台任务状态：运行中则镜像进度，转终态后恢复控件并提示
+  async function bgRefreshMirror() {
+    if (CLAIM_BG.isBgTab) return;
+    let res = null;
+    try { res = await bgRequest("sacp-claim-bg-state", {}, 4000); } catch (e) { return; }
+    const st = res && res.state ? res.state : null;
+    if (!st || !st.status || st.status === "idle") return;
+    const active = st.status === "running" || st.status === "starting";
+    if (active) {
+      try { sessionStorage.setItem("sacp_bg_watching", "1"); } catch (e) {}
+      bgSetLocalRunning(true);
+      // 重开弹窗后 pollTimer 已丢失，这里确保续上 2s 轮询（已在轮询则不重复建）
+      if (!CLAIM_BG.pollTimer) CLAIM_BG.pollTimer = setInterval(bgRefreshMirror, 2000);
+      const acc = Number(st.accumulated) || 0, tg = Number(st.target) || 0;
+      const isGuard = st.mode === "guard";
+      const setM = isGuard ? guardSetMsg : claimAutoSetMsg;
+      if (isGuard) {
+        const prefix = st.status === "starting" ? "[后台守护启动中] " : "[后台守护] ";
+        setM(prefix + (st.msg || "运行中…") + `（累计补领 ${acc} 条）`, st.cls || "");
+      } else {
+        const prefix = st.status === "starting" ? "[后台挂机启动中] " : "[后台挂机] ";
+        setM(prefix + (st.msg || "运行中…") + `（累计 ${acc}/${tg || "?"}）`, st.cls || "");
+      }
+      return;
+    }
+    let wasWatching = false;
+    try { wasWatching = sessionStorage.getItem("sacp_bg_watching") === "1"; } catch (e) {}
+    if (CLAIM_BG.mirror || wasWatching) {
+      bgStopPolling();
+      bgSetLocalRunning(false);
+      try { sessionStorage.removeItem("sacp_bg_watching"); } catch (e) {}
+      const isGuard = st.mode === "guard";
+      const setM = isGuard ? guardSetMsg : claimAutoSetMsg;
+      const map = isGuard ? {
+        reached: ["ok", "水位守护已结束"],
+        stale: ["err", "水位守护已停止（连续异常）"],
+        stopped: ["", "水位守护已停止"],
+        error: ["err", "水位守护异常停止"],
+        interrupted: ["err", "守护被中断（监控窗被关闭或扩展重载）"]
+      } : {
+        reached: ["ok", "后台挂机已完成目标"],
+        stale: ["err", "后台挂机已自动停止（连续无有效领取）"],
+        stopped: ["", "后台挂机已停止"],
+        error: ["err", "后台挂机异常停止"],
+        interrupted: ["err", "后台挂机被中断（监控窗被关闭或扩展重载）"]
+      };
+      const hit = map[st.status] || ["", isGuard ? "水位守护已结束" : "后台挂机已结束"];
+      setM(`${hit[1]}：${st.msg || ""}（累计 ${Number(st.accumulated) || 0} 条）`, hit[0]);
+    } else {
+      bgStopPolling();
+    }
+  }
+  // 后台执行标签（?claimbg=1）：显示提示、向扩展领取配置并自动开跑
+  async function bgBootTab() {
+    // 小窗精简运行布局 + 累计条定时刷新
+    document.body.classList.add("claim-run");
+    renderClaimRunStat();
+    setInterval(renderClaimRunStat, 800);
+    const banner = $("claimBgBanner");
+    if (banner) {
+      banner.hidden = false;
+      banner.textContent = "本窗口是挂机运行窗：领取在此继续，可点窗口「－」最小化；关闭本窗口即停止。可直接查看进度、点停止或复制本次名称。";
+    }
+    const bgCb0 = $("claimBgMode");
+    if (bgCb0) { bgCb0.checked = true; bgCb0.disabled = true; }
+    const guardBgCb0 = $("guardBgMode");
+    if (guardBgCb0) { guardBgCb0.checked = true; guardBgCb0.disabled = true; }
+    try { switchPanel("panelClaim"); } catch (e) {}
+    let hello = null;
+    try { hello = await bgRequest("sacp-claim-bg-hello", {}, 5000); } catch (e) {}
+    const cfg = hello && hello.config;
+    const isGuard = cfg && cfg.mode === "guard";
+    const valid = isGuard ? (cfg.high && cfg.batch) : (cfg && cfg.count && cfg.target);
+    if (!cfg || !valid) {
+      claimAutoSetMsg("未找到有效的挂机任务配置（扩展可能已重载或任务已结束）；可在本页直接设置后开始。", "err");
+      guardSetMsg("未找到有效的守护配置；可在本页直接设置后开启。", "err");
+      if (isGuard) { try { switchPanel("panelMore"); showMoreView("guard"); } catch (e) {} }
+      return;
+    }
+    try {
+      if (cfg.scope) {
+        const rb = document.querySelector(`#claimScopeBox input[name="claimScope"][value="${cfg.scope}"]`);
+        if (rb) { rb.checked = true; rb.dispatchEvent(new Event("change")); }
+      }
+      if (cfg.type) {
+        const tb = document.querySelector(`#claimTypeBox .claim-type[data-type="${cfg.type}"]`);
+        if (tb) tb.click();
+      }
+      if (cfg.high) {
+        $("guardHigh").value = String(cfg.high);
+        const at0 = $("claimAutoTarget");
+        if (at0) at0.value = String(cfg.high);
+      }
+      if (cfg.cap != null) $("guardCap").value = String(cfg.cap);
+      if (isGuard) {
+        if (cfg.batch) $("guardBatch").value = String(cfg.batch);
+        if (cfg.intervalSec) $("guardInterval").value = String(cfg.intervalSec);
+        // 守护运行窗直达「更多功能 → 自动水位」二级视图
+        try { switchPanel("panelMore"); showMoreView("guard"); } catch (e) {}
+      } else if (cfg.count) {
+        $("claimCount").value = String(cfg.count); syncClaimPresets();
+      }
+      // 自动领取口径：补到目标总量 / 按本次条数
+      if (cfg.goal === "amount" || cfg.goal === "target") {
+        const grb = document.querySelector(`input[name="claimAutoGoal"][value="${cfg.goal}"]`);
+        if (grb) grb.checked = true;
+        if (cfg.goal === "amount" && cfg.amount) {
+          // v3.0.12：按条数总目标回填到与手动共用的 #claimCount（覆盖前面的每轮 count=200 显示值）
+          const cc0 = $("claimCount");
+          if (cc0) { cc0.value = String(cfg.amount); syncClaimPresets(); }
+        }
+        try { syncAutoGoalUI(); } catch (e) {}
+      }
+    } catch (e) {}
+    // 等启动流程回填 / 自动获取 TOKEN（最多约 15s），避免抢跑误报无 TOKEN
+    let bootTok = getToken();
+    for (let i = 0; i < 25 && !bootTok; i++) { await sleep(600); bootTok = getToken(); }
+    // 若标签打开后立刻被请求停止，启动后的首次心跳会拿到停止标志
+    setTimeout(() => { if (isGuard) runGuardClaim(cfg); else runAutoClaim(); }, 300);
+  }
+  async function bgInit() {
+    const bgCb = $("claimBgMode");
+    const guardBgCb = $("guardBgMode");
+    const syncBgChecks = (v) => {
+      if (bgCb) bgCb.checked = v;
+      if (guardBgCb) guardBgCb.checked = v;
+    };
+    if (!CLAIM_BG.isBgTab) {
+      syncBgChecks(bgPrefOn());
+      if (bgCb) bgCb.addEventListener("change", () => { bgSetPref(bgCb.checked); if (guardBgCb) guardBgCb.checked = bgCb.checked; });
+      if (guardBgCb) guardBgCb.addEventListener("change", () => { bgSetPref(guardBgCb.checked); if (bgCb) bgCb.checked = guardBgCb.checked; });
+    }
+    // 水位守护参数记忆
+    try {
+      const CAP_MIG_KEY = "sacp_cap_unlimited_v304";
+      const saved = JSON.parse(localStorage.getItem(GUARD_CFG_KEY) || "null");
+      if (saved) {
+        if (saved.high) $("guardHigh").value = String(saved.high);
+        if (saved.batch) $("guardBatch").value = String(saved.batch);
+        if (saved.intervalSec) $("guardInterval").value = String(saved.intervalSec);
+        if (saved.cap != null) $("guardCap").value = String(saved.cap);
+      }
+      // 3.0.4：按需求一次性解除旧硬上限（旧默认 350/380 及已保存的正数 cap），0 = 不封顶。
+      // 仅自动迁移一次；之后用户手动填写的正数会被正常保留。
+      let capMigrated = false;
+      try { capMigrated = localStorage.getItem(CAP_MIG_KEY) === "1"; } catch (e) {}
+      if (!capMigrated) {
+        $("guardCap").value = "0";
+        const migratedCfg = Object.assign(
+          { high: 300, batch: 200, intervalSec: 60 },
+          saved || {},
+          { cap: 0 }
+        );
+        localStorage.setItem(GUARD_CFG_KEY, JSON.stringify(migratedCfg));
+        try { localStorage.setItem(CAP_MIG_KEY, "1"); } catch (e) {}
+      }
+      ["guardHigh", "guardBatch", "guardInterval", "guardCap"].forEach(id => {
+        const el = $(id);
+        if (el) el.addEventListener("change", () => {
+          try {
+            const capParsed = parseInt($("guardCap").value, 10);
+            localStorage.setItem(GUARD_CFG_KEY, JSON.stringify({
+              high: parseInt($("guardHigh").value, 10) || 300,
+              batch: parseInt($("guardBatch").value, 10) || 200,
+              intervalSec: parseInt($("guardInterval").value, 10) || 60,
+              cap: Number.isFinite(capParsed) && capParsed > 0 ? capParsed : 0
+            }));
+          } catch (e) {}
+        });
+      });
+    } catch (e) {}
+    // 自动领取：目标输入与守护水位双向同步；口径（目标总量 / 本次条数）与条数本地记忆
+    try {
+      const autoTarget = $("claimAutoTarget");
+      const guardHighEl = $("guardHigh");
+      if (autoTarget && guardHighEl) {
+        autoTarget.value = guardHighEl.value;
+        autoTarget.addEventListener("input", () => { guardHighEl.value = autoTarget.value; });
+        autoTarget.addEventListener("change", () => {
+          guardHighEl.dispatchEvent(new Event("change"));
+          saveAutoGoalPref();
+        });
+        guardHighEl.addEventListener("input", () => {
+          if (document.activeElement !== autoTarget) autoTarget.value = guardHighEl.value;
+        });
+      }
+      let goalPref = null;
+      try { goalPref = JSON.parse(localStorage.getItem(AUTO_GOAL_KEY) || "null"); } catch (e) {}
+      if (goalPref) {
+        if (goalPref.goal === "amount" || goalPref.goal === "target") {
+          const rb = document.querySelector(`input[name="claimAutoGoal"][value="${goalPref.goal}"]`);
+          if (rb) rb.checked = true;
+        }
+        // v3.0.12：旧版独立“按本次条数”输入迁移到与手动共用的 #claimCount（仅条数模式覆盖，避免影响目标模式下的手动数量）
+        if (goalPref.goal === "amount" && goalPref.amount) {
+          const cc0 = $("claimCount");
+          if (cc0) { cc0.value = String(goalPref.amount); syncClaimPresets(); }
+        }
+      }
+      document.querySelectorAll("input[name='claimAutoGoal']").forEach(rb => {
+        rb.addEventListener("change", () => { syncAutoGoalUI(); saveAutoGoalPref(); });
+      });
+      syncAutoGoalUI();
+    } catch (e) {}
+    if (CLAIM_BG.isBgTab) {
+      await bgBootTab();
+      return;
+    }
+    // 弹窗重开时静默恢复一次后台任务镜像：不 await、不阻塞首屏与 TOKEN 扫描，
+    // 查询失败/旧壳/无任务都静默；运行中由 bgRefreshMirror 自动续上 2s 轮询。
+    try { Promise.resolve(bgRefreshMirror()).catch(() => {}); } catch (e) {}
+  }
+  syncClaimAuthUI();
+  syncClaimAuto();
+  syncClaimPresets();
+
+  // ---------- 云配置加载 ----------
+  // 从 CONFIG_URL 拉 config.json（带时间戳防缓存），与内置默认合并；失败/没配就用内置默认
+  async function loadConfig() {
+    const baseUrl = CONFIG_URL || "./config.json";
+    try {
+      const url = baseUrl + (baseUrl.includes("?") ? "&" : "?") + "_t=" + Date.now();
+      const r = await fetch(url, { cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const j = await r.json();
+      if (!j || typeof j !== "object") throw new Error("不是合法 JSON 对象");
+      const merged = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+      if (typeof j.api === "string" && j.api) merged.api = j.api;
+      if (Number(j.pageSize) > 0) merged.pageSize = Number(j.pageSize);
+      if (j.statusDesc && typeof j.statusDesc === "object") merged.statusDesc = { ...merged.statusDesc, ...j.statusDesc };
+      if (Array.isArray(j.columns) && j.columns.some(c => c && COL_GETTERS[c.key])) merged.columns = j.columns;
+      if (typeof j.defaultFmt === "string" && j.defaultFmt) merged.defaultFmt = j.defaultFmt;
+      if (typeof j.fontName === "string" && j.fontName) merged.fontName = j.fontName;
+      if (Array.isArray(j.smallFontCols)) merged.smallFontCols = j.smallFontCols;
+      if (j.fontSizes && typeof j.fontSizes === "object") merged.fontSizes = Object.assign({}, DEFAULT_CONFIG.fontSizes, j.fontSizes);
+      if (j.colAligns && typeof j.colAligns === "object") merged.colAligns = Object.assign({}, DEFAULT_CONFIG.colAligns, j.colAligns);
+      if (typeof j.claimApi === "string" && j.claimApi) merged.claimApi = j.claimApi;
+      if (j.claimListApis && typeof j.claimListApis === "object") merged.claimListApis = Object.assign({}, DEFAULT_CONFIG.claimListApis, j.claimListApis);
+      if (Number(j.claimPageSize) > 0) merged.claimPageSize = Number(j.claimPageSize);
+      if (Number(j.claimBatchSize) > 0) merged.claimBatchSize = Number(j.claimBatchSize);
+      merged.channel = typeof j.channel === "string" ? j.channel : "";
+      merged.betaGate = j.betaGate === true;
+      merged.betaAllowEmployeeNos = Array.isArray(j.betaAllowEmployeeNos) ? j.betaAllowEmployeeNos.map(String) : [];
+      merged.betaAllowNames = Array.isArray(j.betaAllowNames) ? j.betaAllowNames.map(String) : [];
+      merged.latestVersion = typeof j.latestVersion === "string" ? j.latestVersion : "";
+      merged.notice = typeof j.notice === "string" ? j.notice : "";
+      if (Array.isArray(j.changelog)) {
+        merged.changelog = j.changelog
+          .filter(x => x && typeof x === "object")
+          .map(x => ({ version: String(x.version || "").replace(/^v/i, ""), text: String(x.text || "") }))
+          .filter(x => x.text);
+      }
+      CFG = merged;
+      return "cloud";
+    } catch (e) {
+      CFG = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+      return "fail:" + (e && e.message ? e.message : e);
+    }
+  }
+
+  function verCmp(a, b) {
+    const pa = String(a || "").replace(/^v/i, "").split(".").map(n => parseInt(n, 10) || 0);
+    const pb = String(b || "").replace(/^v/i, "").split(".").map(n => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(pa.length, pb.length, 3); i++) {
+      const d = (pa[i] || 0) - (pb[i] || 0);
+      if (d) return d;
+    }
+    return 0;
+  }
+
+  // 把云配置应用到界面：默认导出格式、列勾选、顶部云配置提示 / 公告 / 新版本提示
+  function applyConfigUI(src) {
+    const fmt = String(CFG.defaultFmt || "xlsx").toLowerCase();
+    let fmtVal = (fmt === "tsv" || fmt === "names") ? "txt" : fmt;
+    const radio = document.querySelector(`input[name=fmt][value="${fmtVal}"]`);
+    if (radio) radio.checked = true;
+    if (fmt === "names" && $("txtNames")) $("txtNames").checked = true;
+    renderCols();
+    syncFmtSub();
+
+    const curVer = VERSION;
+    let msg = "";
+    if (src === "off") msg = "云配置：未启用（用内置默认配置）";
+    else if (src === "cloud") msg = "云配置：已加载 ✓";
+    else msg = "云配置加载失败，已用内置默认（" + String(src).replace(/^fail:/, "") + "）";
+    if (CFG.latestVersion && curVer && verCmp(CFG.latestVersion, curVer) > 0) {
+      msg += ` ｜ 云端已更新到 v${String(CFG.latestVersion).replace(/^v/i, "")}（当前页面 v${curVer}）：关掉弹窗再打开即生效`;
+    }
+    const el = $("cloudNote");
+    if (el) {
+      el.textContent = msg;
+      el.style.color = src === "cloud" ? "#137333" : (src === "off" ? "#777" : "#b06000");
+    }
+    // 公告弹窗在启动段按已读标记自动弹一次；右上角「更新日志」按钮可随时手动查看全文
+  }
+
+  const ACK_KEY = "sacp_notice_ack";
+  // 更新日志全文：有 changelog 就按版本倒序拼接（保留历史），否则退回单条 notice
+  function changelogText() {
+    const hist = Array.isArray(CFG.changelog) ? CFG.changelog : [];
+    if (hist.length) return hist.map(x => `【v${x.version}】${x.text}`).join("\n\n");
+    return CFG.notice || "";
+  }
+  function showNotice(force) {
+    const m = $("noticeModal"), body = $("noticeModalBody");
+    if (!m || !body) return;
+    const latest = CFG.notice || (CFG.changelog && CFG.changelog[0] ? `【v${CFG.changelog[0].version}】${CFG.changelog[0].text}` : "");
+    if (!latest) {
+      if (!force) return;
+      body.textContent = "暂无更新日志";
+      m.hidden = false;
+      return;
+    }
+    if (!force) {
+      try { if (localStorage.getItem(ACK_KEY) === latest) return; } catch (e) {}
+    }
+    body.textContent = force ? changelogText() : latest;
+    m.hidden = false;
+  }
+  function hideNotice() {
+    const m = $("noticeModal");
+    if (m) m.hidden = true;
+  }
+  $("noticeAck").addEventListener("click", () => {
+    const latest = CFG.notice || (CFG.changelog && CFG.changelog[0] ? `【v${CFG.changelog[0].version}】${CFG.changelog[0].text}` : "");
+    try { if (latest) localStorage.setItem(ACK_KEY, latest); } catch (e) {}
+    hideNotice();
+  });
+  $("logBtn").addEventListener("click", () => showNotice(true));
+
+  function switchPanel(panelId) {
+    document.querySelectorAll(".tab").forEach(btn => btn.classList.toggle("active", btn.dataset.panel === panelId));
+    ["panelQuality", "panelClaim", "panelMore"].forEach(id => {
+      const el = $(id);
+      if (el) el.hidden = id !== panelId;
+    });
+    try { localStorage.setItem("sacp_active_panel", panelId); } catch (e) {}
+    if (panelId === "panelClaim" && !CLAIM_COUNTS_LOADED) refreshClaimCounts(true);
+  }
+  // 「更多功能」二级视图：menu=入口按钮，probe=无效数据筛选，guard=自动水位
+  function showMoreView(name) {
+    const menu = $("moreMenu"), probe = $("moreProbe"), guard = $("moreGuard");
+    if (!menu) return;
+    menu.hidden = name !== "menu";
+    if (probe) probe.hidden = name !== "probe";
+    if (guard) guard.hidden = name !== "guard";
+  }
+  document.querySelectorAll("[data-more]").forEach(btn => {
+    btn.addEventListener("click", () => showMoreView(btn.dataset.more));
+  });
+  document.querySelectorAll("[data-more-back]").forEach(btn => {
+    btn.addEventListener("click", () => showMoreView("menu"));
+  });
+  document.querySelectorAll(".tab").forEach(btn => {
+    btn.addEventListener("click", () => {
+      switchPanel(btn.dataset.panel);
+      if (btn.dataset.panel === "panelMore") showMoreView("menu");
+    });
+  });
+  try {
+    const savedPanel = localStorage.getItem("sacp_active_panel");
+    if (savedPanel === "panelClaim") switchPanel(savedPanel);
+  } catch (e) {}
+
+  function makeBackgroundSnow() {
+    for (let i = 0; i < 36; i++) {
+      const flake = document.createElement("span");
+      flake.className = "snow-bg";
+      flake.textContent = "✻";
+      flake.style.left = Math.random() * 100 + "vw";
+      flake.style.fontSize = (10 + Math.random() * 7) + "px";
+      flake.style.animationDuration = (7 + Math.random() * 8) + "s";
+      flake.style.animationDelay = (-Math.random() * 10) + "s";
+      flake.style.setProperty("--sway", (Math.random() * 40 - 20) + "px");
+      document.body.appendChild(flake);
+    }
+  }
+  makeBackgroundSnow();
+
+  let lastSnowAt = 0, lastSnowX = 0, lastSnowY = 0;
+  const snowFollower = document.createElement("span");
+  snowFollower.className = "snow-follower";
+  snowFollower.textContent = "✻";
+  snowFollower.hidden = true;
+  document.body.appendChild(snowFollower);
+  let snowTargetX = 0, snowTargetY = 0, snowX = 0, snowY = 0, snowFirst = true;
+  function animateSnow() {
+    if (!snowFollower.hidden) {
+      snowX += (snowTargetX - snowX) * 0.25;
+      snowY += (snowTargetY - snowY) * 0.25;
+      snowFollower.style.transform = `translate(${snowX}px, ${snowY}px) translate(-50%, -50%)`;
+    }
+    requestAnimationFrame(animateSnow);
+  }
+  requestAnimationFrame(animateSnow);
+  document.addEventListener("mousemove", (ev) => {
+    snowTargetX = ev.clientX; snowTargetY = ev.clientY;
+    if (snowFirst) { snowX = ev.clientX; snowY = ev.clientY; snowFirst = false; }
+    snowFollower.hidden = false;
+    const now = Date.now();
+    const moved = Math.hypot(ev.clientX - lastSnowX, ev.clientY - lastSnowY);
+    if (now - lastSnowAt < 50 || moved < 10) return;
+    lastSnowAt = now; lastSnowX = ev.clientX; lastSnowY = ev.clientY;
+    const old = document.querySelectorAll(".snow-trail");
+    if (old.length > 50) old[0].remove();
+    const dropTrailFlake = (x, y, size) => {
+      const flake = document.createElement("span");
+      flake.className = "snow-trail";
+      flake.textContent = "✻";
+      flake.style.left = x + "px";
+      flake.style.top = y + "px";
+      flake.style.fontSize = size + "px";
+      flake.style.setProperty("--drift", (Math.random() * 16 - 8) + "px");
+      document.body.appendChild(flake);
+      setTimeout(() => flake.remove(), 1100);
+    };
+    dropTrailFlake(ev.clientX, ev.clientY, 11 + Math.random() * 6);
+    dropTrailFlake(ev.clientX + Math.random() * 12 - 6, ev.clientY + Math.random() * 10 - 4, 8 + Math.random() * 4);
+  });
+
+  // ---------- 启动：加载配置 → 回填 TOKEN、默认今天、列勾选 ----------
+  (async () => {
+    const cfgSrc = await loadConfig();
+    applyConfigUI(cfgSrc);
+    // 先行版门禁：开启后先遮罩校验账号，token 由下方自动获取流程填充，门禁自行轮询等待
+    if (CFG.betaGate) {
+      BETA.enabled = true;
+      BETA.allowEmp = CFG.betaAllowEmployeeNos || [];
+      BETA.allowName = CFG.betaAllowNames || [];
+      betaGateStart();
+    }
+    // 新公告自动弹一次：与本地已读标记一致则不重复弹；后台挂机标签不弹窗遮挡；门禁未决时不弹
+    if (!CLAIM_BG.isBgTab && !CFG.betaGate) showNotice(false);
+    const td = fmtDay(new Date());
+    $("pullDate").value = td;
+    $("ledgerDate").value = td;
+    // 挂机勾选 / 状态镜像 / 后台标签引导先就绪，不被 TOKEN 获取阻塞
+    bgInit().catch(() => {});
+    let savedTok = "";
+    try { const r = await extSend("sacp-saved-token"); savedTok = (r && r.token) || ""; } catch (e) {}
+    $("token").value = savedTok || DEFAULT_TOKEN;
+    // 启动静默自动获取/更新 TOKEN；库存仍延后到切到「数据领取」面板再查
+    await autoGetToken(false);
+  })();
+})();
