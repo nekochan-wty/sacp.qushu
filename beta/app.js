@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.14-beta.1先行版";
+  const VERSION = "3.0.14-beta.2先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -299,6 +299,32 @@
     let t = ($("token").value || "").trim();
     if (/^Bearer\s+/i.test(t)) t = t.replace(/^Bearer\s+/i, "").trim();
     return t;
+  }
+
+  // 账号收纳条：登录成功显示姓名/工号，TOKEN 默认折叠，只在展开时可见
+  function setAcctOpen(open) {
+    const detail = $("acctDetail");
+    const btn = $("acctToggle");
+    if (detail) detail.hidden = !open;
+    if (btn) btn.textContent = open ? "收起" : "查看";
+  }
+  function renderAcct() {
+    const box = $("acctBox");
+    if (!box) return;
+    const t = getToken();
+    const name = t ? tokenOwner(t) : "";
+    const emp = t ? tokenEmployeeNo(t) : "";
+    const nm = $("acctName");
+    const em = $("acctEmp");
+    const cp = $("acctCopy");
+    box.classList.toggle("on", !!t);
+    if (nm) nm.textContent = !t ? "未获取登录态" : (name || "已保存 TOKEN");
+    if (em) {
+      em.textContent = emp
+        ? ("工号 " + emp)
+        : (t ? "未能从 TOKEN 解析工号" : "点右侧「获取」，或展开手动粘贴");
+    }
+    if (cp) cp.disabled = !t;
   }
 
   function setMsg(text, cls) {
@@ -656,17 +682,18 @@
       const r = await extSend("sacp-get-token");
       if (!r || !r.token) {
         const detail = (r && r.error) ? String(r.error).replace(/^没找到有效 TOKEN，?/, "") : "请先在浏览器打开并登录 sacp.seres.cn，或手动粘贴";
-        if (userClicked) $("tokMsg").textContent = "自动获取失败：" + detail;
+        if (userClicked) { $("tokMsg").textContent = "自动获取失败：" + detail; setAcctOpen(true); }
         return false;
       }
       $("token").value = r.token;
       const nm = tokenOwner(r.token);
       const fromTxt = r.source === "已保存" ? "沿用已保存的" : `来自${r.source || "页面"}`;
       $("tokMsg").textContent = `已自动${userClicked ? "获取" : "更新"} TOKEN（${nm || "已识别"}，${fromTxt}）✓`;
+      renderAcct();
       renderPreview();
       return true;
     } catch (e) {
-      if (userClicked) $("tokMsg").textContent = "自动获取失败：" + String((e && e.message) || e);
+      if (userClicked) { $("tokMsg").textContent = "自动获取失败：" + String((e && e.message) || e); setAcctOpen(true); }
       return false;
     }
   }
@@ -689,12 +716,42 @@
     const t = getToken();
     if (!t) { $("tokMsg").textContent = "TOKEN 为空"; return; }
     $("token").value = t;
+    renderAcct();
     extSend("sacp-save-token", { token: t }).then(() => {
       $("tokMsg").textContent = "已保存 ✓";
       refreshClaimCounts(true);
     }).catch(e => { $("tokMsg").textContent = "保存失败：" + e.message; });
     renderPreview();
   });
+
+  // 账号条：展开/收起 TOKEN、复制、手动粘贴时实时刷新姓名
+  const acctToggleBtn = $("acctToggle");
+  if (acctToggleBtn) {
+    acctToggleBtn.addEventListener("click", () => {
+      const detail = $("acctDetail");
+      const open = !detail || detail.hidden;
+      setAcctOpen(open);
+      if (open) { const ta = $("token"); if (ta) ta.focus(); }
+    });
+  }
+  const acctCopyBtn = $("acctCopy");
+  if (acctCopyBtn) {
+    acctCopyBtn.addEventListener("click", async () => {
+      const t = getToken();
+      if (!t) { $("tokMsg").textContent = "TOKEN 为空，无法复制"; setAcctOpen(true); return; }
+      const old = acctCopyBtn.textContent;
+      try {
+        await navigator.clipboard.writeText(t);
+        acctCopyBtn.textContent = "已复制";
+        setTimeout(() => { acctCopyBtn.textContent = old; }, 1200);
+      } catch (e) {
+        $("tokMsg").textContent = "复制失败，请展开后手动选择复制";
+        setAcctOpen(true);
+      }
+    });
+  }
+  const tokenArea = $("token");
+  if (tokenArea) tokenArea.addEventListener("input", () => renderAcct());
 
   $("pull").addEventListener("click", async () => {
     const token = getToken();
@@ -722,6 +779,7 @@
     }
 
     $("token").value = token;
+    renderAcct();
     extSend("sacp-save-token", { token }).catch(() => {});
     $("pull").disabled = true;
     $("pulled").hidden = true;
@@ -2452,6 +2510,7 @@
     let savedTok = "";
     try { const r = await extSend("sacp-saved-token"); savedTok = (r && r.token) || ""; } catch (e) {}
     $("token").value = savedTok || DEFAULT_TOKEN;
+    renderAcct();
     // 启动静默自动获取/更新 TOKEN；库存仍延后到切到「数据领取」面板再查
     await autoGetToken(false);
   })();
