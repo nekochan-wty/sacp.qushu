@@ -54,9 +54,7 @@
   body.claim-run .hdr,
   body.claim-run #cloudNote,
   body.claim-run .tabs,
-  body.claim-run label[for="token"],
-  body.claim-run #token,
-  body.claim-run #token + .row,
+  body.claim-run #acctBox,
   body.claim-run #claimWarn,
   body.claim-run #claimTypeBox,
   body.claim-run #claimTypeBox + .row,
@@ -92,6 +90,20 @@
   body.claim-run .guard-bg-label { display: none !important; }
   button.primary { background: linear-gradient(135deg, #c62828, #a51f18); color: #fff; box-shadow: 0 3px 10px rgba(198,40,40,.25); }
   .row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  /* ===== 账号 / TOKEN 收纳条（先行版） ===== */
+  .acct-box { margin: 8px 0 4px; padding: 8px 10px; border: 1px solid #d9e7dd; border-radius: 10px; background: rgba(255,255,255,.92); }
+  .acct-row { display: flex; align-items: center; gap: 8px; }
+  .acct-dot { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: #c4c9cf; }
+  .acct-box.on .acct-dot { background: #16a34a; box-shadow: 0 0 0 3px rgba(22,163,74,.15); }
+  .acct-id { min-width: 0; line-height: 1.3; }
+  .acct-id b { display: block; max-width: 150px; font-size: 13px; color: #1f2329; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .acct-id span { display: block; max-width: 170px; font-size: 11px; color: #8a8f99; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .acct-spacer { flex: 1 1 auto; }
+  .acct-btn { flex: 0 0 auto; padding: 4px 10px; font-size: 12px; line-height: 16px; border-radius: 999px; background: #eef2f0; color: #37514a; }
+  .acct-btn.primary { background: linear-gradient(135deg, #c62828, #a51f18); color: #fff; }
+  .acct-detail { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #dfe6e2; }
+  .acct-detail label { font-size: 12px; }
+  .acct-detail textarea { margin-top: 3px; }
   .hint { color: #8a8f99; font-size: 12px; }
   #msg { margin-top: 8px; font-size: 12px; white-space: pre-line; }
   #msg.err { color: #d83931; }
@@ -156,7 +168,7 @@
         <circle cx="15" cy="15.5" r="1.2" fill="#fff7ed"/>
         <circle cx="12" cy="17.5" r="1.1" fill="#fde047"/>
       </svg>
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.14-beta.1 先行版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.14-beta.2 先行版</span></h1>
     </div>
     <div class="hdr-right">
       <span id="weatherTip"><svg class="gift-svg" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="14" height="9" rx="1.5" fill="#c62828"/><rect x="1" y="5" width="16" height="3" rx="1" fill="#b91c1c"/><rect x="8" y="5" width="2" height="11" fill="#fde047"/><path d="M9 5C7.5 2.8 5.2 2.6 5.2 4.4 5.2 5.6 7.2 5.8 9 5zM9 5c1.5-2.2 3.8-2.4 3.8-.6C12.8 5.6 10.8 5.8 9 5z" fill="#fde047"/></svg> 天气寒冷，各位请注意保暖！</span>
@@ -178,12 +190,26 @@
     </div>
   </div>
 
-  <label for="token">TOKEN（Bearer 后面那串，过期才换）</label>
-  <textarea id="token" rows="2" spellcheck="false" placeholder="粘贴 TOKEN（eyJ 开头）"></textarea>
-  <div class="row">
-    <button id="save">保存 TOKEN</button>
-    <button id="autoTok">自动获取 TOKEN</button>
-    <span id="tokMsg" class="hint"></span>
+  <div id="acctBox" class="acct-box">
+    <div class="acct-row">
+      <span class="acct-dot" id="acctDot" aria-hidden="true"></span>
+      <div class="acct-id">
+        <b id="acctName">未获取登录态</b>
+        <span id="acctEmp">点右侧自动获取，或展开手动粘贴</span>
+      </div>
+      <span class="acct-spacer"></span>
+      <button id="acctCopy" class="acct-btn" type="button">复制</button>
+      <button id="acctToggle" class="acct-btn" type="button">查看</button>
+      <button id="autoTok" class="acct-btn primary" type="button">获取</button>
+    </div>
+    <div id="acctDetail" class="acct-detail" hidden>
+      <label for="token">TOKEN（Bearer 后面那串，过期才换）</label>
+      <textarea id="token" rows="2" spellcheck="false" placeholder="粘贴 TOKEN（eyJ 开头）"></textarea>
+      <div class="row">
+        <button id="save">保存 TOKEN</button>
+        <span id="tokMsg" class="hint"></span>
+      </div>
+    </div>
   </div>
 
   <section id="panelQuality" class="panel">
@@ -370,7 +396,7 @@
   <script>
   // 脚本缓存版本号跟随页面版本：3.0.5 → v=305，3.0.6 → v=306；首次下载后第二次本地命中，改脚本发版时同步 bump
   (function () {
-    var v = "314";
+    var v = "315";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
