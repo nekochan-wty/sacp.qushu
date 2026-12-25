@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.12圣诞特别版";
+  const VERSION = "3.0.13圣诞特别版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -805,6 +805,8 @@
   let CLAIM_AUTO_RUNNING = false;
   let CLAIM_AUTO_STOP = false;
   let CLAIM_COUNTS_LOADED = false; // 首次切到「数据领取」面板才查库存，加快弹窗打开
+  // 本次运行内被服务端拒绝（质检中/已被领等）的数据集 id，刷新候选后不再捞，避免反复撞同一条
+  const CLAIM_SKIP_IDS = new Set();
   const CLAIM_AUTO_KEY = "sacp_claim_auto";
 
   // ---------- 后台挂机：勾选后由扩展另开一个后台标签跑领取循环，关闭弹窗不中断 ----------
@@ -962,7 +964,7 @@
       if (!list.length) break;
       list.forEach((x, idx) => {
         const globalIndex = (page - 1) * pageSize + idx;
-        if (x && x.id != null && !seen.has(x.id) && isItemOfType(x, typeKey)) {
+        if (x && x.id != null && !CLAIM_SKIP_IDS.has(String(x.id)) && !seen.has(x.id) && isItemOfType(x, typeKey)) {
           seen.add(x.id);
           collected.set(x.id, { id: x.id, name: x.datasetName || x.name || "", idx: globalIndex });
         }
@@ -984,22 +986,39 @@
     return { items, total, range };
   }
   // 按每批 200 条提交领取（只领预刷数据集 dataType=2）
+  // 服务端“单条不可领”类业务拒绝：质检中/已被他人领走等，可跳过并刷新候选重试；其余鉴权/HTTP/网络错误仍按致命错误中断
+  function isRejectableClaim(msg) {
+    return /无法领取|不可领取|质检中|已被|已领取|重复领取|状态不允许|当前状态/.test(String(msg || ""));
+  }
+
   async function submitClaim(token, ids) {
     const batchSize = Math.max(1, Number(CFG.claimBatchSize) || DEFAULT_CONFIG.claimBatchSize);
     const url = CFG.claimApi || DEFAULT_CONFIG.claimApi;
     let done = 0, batches = 0;
+    const rejected = [];
+    let lastMsg = "";
     for (let i = 0; i < ids.length; i += batchSize) {
       const chunk = ids.slice(i, i + batchSize);
       claimSetMsg(`正在提交领取… 第 ${batches + 1} 批（${i + 1}–${Math.min(i + chunk.length, ids.length)} / ${ids.length}）`);
       try {
         await sacpPost(token, url, { dataType: 2, datasetIds: chunk });
       } catch (e) {
-        throw new Error(`第 ${batches + 1} 批失败（此前已提交 ${done} 条）：${e && e.message ? e.message : e}`);
+        const msg = e && e.message ? e.message : String(e);
+        // 鉴权失效 / HTTP 状态 / 网络异常，或未识别的报错：按致命错误向上中断
+        if (/^(401|403|HTTP \d)/.test(msg) || !isRejectableClaim(msg)) {
+          throw new Error(`第 ${batches + 1} 批失败（此前已提交 ${done} 条）：${msg}`);
+        }
+        // 业务拒绝：整批丢弃，解析出的被拒 id 记入黑名单，交由上层刷新候选后重试
+        const m = String(msg).match(/(\d{10,})/);
+        if (m) CLAIM_SKIP_IDS.add(m[1]);
+        chunk.forEach(id => rejected.push(String(id)));
+        lastMsg = msg;
+        continue;
       }
       done += chunk.length;
       batches++;
     }
-    return { done, batches };
+    return { done, batches, rejected, msg: lastMsg };
   }
   function resetClaimConfirm() {
     CLAIM_PENDING = null;
@@ -1441,6 +1460,15 @@
         }
         const names = r.items.map(x => x.name).filter(Boolean);
         const res = await submitClaim(token, r.items.map(x => x.id));
+        if (res.rejected && res.rejected.length) {
+          // 业务拒绝（质检中/已被领等）：不记累计，刷新候选后继续重试；坏 id 已在 submitClaim 内入黑名单
+          stale++;
+          if (!waiting) { waiting = true; waitSince = Date.now(); }
+          const waitSec = Math.floor((Date.now() - waitSince) / 1000);
+          claimAutoSetMsg(`部分数据被拒（${res.rejected.length} 条：${res.msg || "当前状态不可领"}），已刷新库存重试 ${waitSec}s；不会自动停止，可点「停止」结束。`);
+          await sleep(500);
+          continue;
+        }
         let after = null;
         try { after = await queryClaimTotal(token, type, scope); } catch (e) {}
         let delta = res.done;
@@ -1574,7 +1602,7 @@
     const r = await fetchClaimItems(token, typeKey, scope, need, total);
     if (!r.items.length) return { submitted: 0, poolTotal: total, reason: "no-items" };
     const res = await submitClaim(token, r.items.map(x => x.id));
-    return { submitted: res.done, poolTotal: total, names: r.items.map(x => x.name).filter(Boolean) };
+    return { submitted: res.done, poolTotal: total, names: r.items.map(x => x.name).filter(Boolean), rejected: res.rejected || [], msg: res.msg || "" };
   }
   // 可被停止快速打断的等待（每 300ms 检查一次）
   function guardSleep(ms) {
@@ -1685,6 +1713,9 @@
                 }
                 parts.push(`提交${up.submitted}${afterTotal == null ? "" : `，合计约${afterTotal}`}${inflight > 0 ? `，在途${inflight}` : ""}`);
                 guardSetMsg(`第${cycle}轮 ${fillInfo.name}提交 ${up.submitted} 条，当前合计待做约 ${afterTotal == null ? est + up.submitted : afterTotal} 条；累计补领 ${totalFilled}`, "ok");
+              } else if (up.rejected && up.rejected.length) {
+                parts.push(`${fillInfo.name}${up.rejected.length}条被拒`);
+                guardSetMsg(`部分数据被拒（${up.rejected.length} 条：${up.msg || "当前状态不可领"}），下个周期刷新后再试；累计补领 ${totalFilled}`, "");
               } else {
                 parts.push(`${fillInfo.name}暂无可领`);
                 guardSetMsg(`合计余量偏低，但当前选中的${fillInfo.name}公共池暂无可领数据，下个周期再试；如需换车型，请停止后在上方改选再开启（累计补领 ${totalFilled}）`, "");
