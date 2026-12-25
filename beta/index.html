@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SACP 质检取数</title>
+<link rel="icon" href='data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 28"><path d="M12 1l3 5H9z" fill="%23fde047"/><path d="M12 4L4 14h16z" fill="%23166534"/><path d="M12 9L2 20h20z" fill="%2315803d"/><rect x="10" y="20" width="4" height="5" fill="%2378350f"/><circle cx="8" cy="13" r="1.3" fill="%23ef4444"/><circle cx="15" cy="16" r="1.3" fill="%23fff7ed"/></svg>'>
+<style>
+  body { max-width: 560px; margin: 0 auto; padding: 18px 20px 28px; font: 13px/1.5 "Microsoft YaHei", system-ui, sans-serif; color: #1f2329; background: linear-gradient(180deg, #fffaf5 0%, #f6f7f2 100%); }
+  body::before, body::after { content: ""; position: fixed; inset: -15% 0; pointer-events: none; z-index: 0; opacity: .28; }
+  body::before { background-image: radial-gradient(#ffffff 1.3px, transparent 1.3px); background-size: 88px 88px; animation: snowfall 13s linear infinite; }
+  body::after { background-image: radial-gradient(#ffffff 1px, transparent 1px); background-size: 58px 58px; background-position: 20px 28px; animation: snowfall 19s linear infinite reverse; }
+  @keyframes snowfall { from { transform: translateY(-8%); } to { transform: translateY(8%); } }
+  body > * { position: relative; z-index: 1; }
+  h1 { font-size: 15px; margin: 0; color: #fff; letter-spacing: .3px; }
+  .hdr { position: relative; display: flex; align-items: flex-start; justify-content: space-between; margin: 0 0 10px; gap: 8px; background: linear-gradient(135deg, #174d36 0%, #2f7d52 100%); color: #fff; border-radius: 14px; padding: 14px 14px 12px; box-shadow: 0 6px 18px rgba(23,77,54,.22); overflow: hidden; }
+  .hdr-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .tree-svg { width: 22px; height: 26px; flex-shrink: 0; filter: drop-shadow(0 1px 2px rgba(0,0,0,.28)); }
+  .hdr-right { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; }
+  .gift-svg { width: 13px; height: 13px; vertical-align: -2px; }
+  .bell-svg { width: 12px; height: 12px; vertical-align: -1px; margin-right: 2px; }
+  .light-strip { position: absolute; left: 16px; right: 16px; top: 5px; display: flex; justify-content: space-between; pointer-events: none; }
+  .light-strip i { width: 5px; height: 5px; border-radius: 50%; animation: lightBlink 1.7s ease-in-out infinite; }
+  .light-strip i:nth-child(4n+1) { background: #fde047; box-shadow: 0 0 6px #fde047; }
+  .light-strip i:nth-child(4n+2) { background: #f87171; box-shadow: 0 0 6px #f87171; animation-delay: .35s; }
+  .light-strip i:nth-child(4n+3) { background: #86efac; box-shadow: 0 0 6px #86efac; animation-delay: .7s; }
+  .light-strip i:nth-child(4n) { background: #fff; box-shadow: 0 0 6px #fff; animation-delay: 1.05s; }
+  @keyframes lightBlink { 0%,100% { opacity: .45; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.15); } }
+  #verTag { color: #fff1f2; }
+  #weatherTip { font-size: 11px; color: #fff1f2; white-space: nowrap; }
+  #logBtn { background: transparent; color: #fff; font-size: 12px; padding: 0 2px; }
+  #logBtn:hover { text-decoration: underline; filter: none; }
+  #noticeModal { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 9999; }
+  #noticeModal[hidden] { display: none; }
+  .notice-box { width: 86%; max-width: 420px; background: #fff; border-radius: 12px; padding: 16px 18px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.2); }
+  .notice-box h2 { font-size: 14px; margin: 0 0 8px; color: #177245; }
+  .notice-tree { width: 16px; height: 18px; vertical-align: -3px; margin-right: 4px; }
+  #noticeModalBody { font-size: 13px; line-height: 1.7; color: #1f2329; white-space: pre-line; max-height: 50vh; overflow: auto; }
+  .notice-foot { margin-top: 14px; text-align: right; }
+  label { display: block; font-size: 12px; color: #555; margin: 6px 0 3px; }
+  textarea { width: 100%; box-sizing: border-box; resize: vertical; font: 11px/1.4 Consolas, monospace; padding: 5px 6px; border: 1px solid #d0d3d6; border-radius: 6px; background: rgba(255,255,255,.9); }
+  select, input[type=date], input[type=number] { padding: 4px 6px; border: 1px solid #d0d3d6; border-radius: 6px; font-size: 13px; background: rgba(255,255,255,.9); }
+  textarea:focus, select:focus, input:focus { outline: 2px solid rgba(23,114,69,.18); border-color: #177245; }
+  button { border: 0; border-radius: 6px; padding: 6px 12px; font-size: 13px; cursor: pointer; background: #e8eaed; color: #1f2329; }
+  button:hover { filter: brightness(0.96); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .spinner { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border: 2px solid rgba(31,35,41,.25); border-top-color: #1f2329; border-radius: 50%; vertical-align: -1px; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  /* ===== 后台运行小窗（?claimbg=1）精简布局：只留运行状态/累计/停止/守护/复制名称 ===== */
+  #claimRunStat { display: none; margin: 6px 0 2px; padding: 8px 10px; border-radius: 8px; font-size: 13px; font-weight: 700; line-height: 1.5; }
+  #claimRunStat.run { background: #dcfce7; color: #166534; }
+  #claimRunStat.start { background: #fef9c3; color: #854d0e; }
+  #claimRunStat.end { background: #e5e7eb; color: #374151; }
+  body.claim-run { max-width: 100%; padding: 10px 12px 16px; }
+  body.claim-run .hdr,
+  body.claim-run #cloudNote,
+  body.claim-run .tabs,
+  body.claim-run label[for="token"],
+  body.claim-run #token,
+  body.claim-run #token + .row,
+  body.claim-run #claimWarn,
+  body.claim-run #claimTypeBox,
+  body.claim-run #claimTypeBox + .row,
+  body.claim-run #claimScopeBox,
+  body.claim-run label[for="claimCount"],
+  body.claim-run .row:has(#claimCount),
+  body.claim-run #claimBtn,
+  body.claim-run #claimAutoStart,
+  body.claim-run #claimMsg,
+  body.claim-run #claimAutoBox > .hint,
+  body.claim-run .auto-goal-row,
+  body.claim-run #claimGuardBox > .hint { display: none !important; }
+  body.claim-run label:has(+ #claimTypeBox),
+  body.claim-run label:has(+ #claimScopeBox),
+  body.claim-run label:has(#claimBgMode) { display: none !important; }
+  body.claim-run #claimAutoMsg,
+  body.claim-run #claimGuardMsg { display: block; flex: 1 1 100%; width: 100%; min-width: 0; margin-top: 4px; font-size: 12.5px; font-weight: 600; white-space: normal; line-height: 1.5; }
+  body.claim-run #claimGuardBox { margin-top: 6px; padding: 8px 10px; }
+  .claim-auto-panel { margin-top: 10px; padding-top: 10px; border-top: 1px dashed #eccaca; }
+  body.claim-run #claimAutoBox.claim-auto-panel { margin-top: 0; padding-top: 0; border-top: none; }
+  /* ===== 更多功能：按钮级入口 + 二级功能区 ===== */
+  .more-menu { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+  .more-entry { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; padding: 12px 14px; border: 1px solid #d9e7dd; border-radius: 12px; background: rgba(255,255,255,.9); text-align: left; cursor: pointer; }
+  .more-entry b { font-size: 14px; color: #177245; }
+  .more-entry span { font-size: 12px; color: #8a8f99; line-height: 1.5; }
+  .more-entry:hover { border-color: #177245; background: #f0f8f2; }
+  .more-back { padding: 4px 10px; font-size: 12px; margin-bottom: 8px; }
+  #moreGuard #claimGuardBox { margin-top: 0; }
+  body.claim-run #claimRunStat { display: block; }
+  body.claim-run .more-back,
+  body.claim-run #moreMenu,
+  body.claim-run #moreProbe,
+  body.claim-run .guard-bg-label { display: none !important; }
+  button.primary { background: linear-gradient(135deg, #c62828, #a51f18); color: #fff; box-shadow: 0 3px 10px rgba(198,40,40,.25); }
+  .row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  .hint { color: #8a8f99; font-size: 12px; }
+  #msg { margin-top: 8px; font-size: 12px; white-space: pre-line; }
+  #msg.err { color: #d83931; }
+  #msg.ok { color: #178a3e; }
+  hr { border: 0; border-top: 1px solid #e5e6eb; margin: 10px 0; }
+  .sec { font-size: 12px; color: #177245; font-weight: 600; margin: 4px 0 2px; }
+  table.st { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 12px; }
+  table.st td, table.st th { border: 1px solid #e5e6eb; padding: 2px 6px; text-align: left; }
+  table.st th { background: #f5f6f7; font-weight: 600; }
+  .opts label { display: flex; align-items: center; gap: 6px; margin: 4px 0; font-size: 13px; color: #1f2329; cursor: pointer; }
+  .opts input { margin: 0; }
+  input[type=checkbox], input[type=radio] { accent-color: #b91c1c; }
+  #statusFilter { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+  #cols { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+  #preview { margin-top: 8px; padding: 6px 8px; background: rgba(255,255,255,.72); border: 1px solid #e3efe8; border-radius: 8px; font-size: 12px; white-space: pre-line; }
+  #preview b { font-size: 13px; }
+  #ledgerDate { width: 140px; }
+  .pad { margin-top: 4px; }
+  #claimMsg.err { color: #d83931; }
+  #claimMsg.ok { color: #178a3e; }
+  #claimConfirm { margin-top: 6px; padding: 8px 10px; background: #fff7f5; border: 1px solid #fecaca; border-radius: 8px; font-size: 12px; }
+  .claim-types { display: flex; gap: 8px; margin-top: 4px; }
+  .claim-type { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 8px; border: 1px solid #d0d3d6; border-radius: 10px; background: rgba(255,255,255,.86); text-align: left; }
+  .claim-type b { font-size: 13px; color: #1f2329; }
+  .claim-type span { font-size: 11px; color: #8a8f99; }
+  .claim-type em { font-style: normal; font-size: 12px; font-weight: 600; color: #177245; }
+  .claim-type.active { border-color: #177245; background: #f0f8f2; box-shadow: inset 0 0 0 1px #177245; }
+  .claim-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+  .claim-preset { padding: 4px 9px; font-size: 12px; background: #e8eaed; color: #1f2329; }
+  .claim-preset.active { background: #177245; color: #fff; }
+  .tabs { display: flex; gap: 8px; margin: 2px 0 10px; }
+  .tab { flex: 1; padding: 7px 10px; border: 1px solid #d9e7dd; background: rgba(255,255,255,.82); color: #1f2329; font-weight: 600; text-align: center; border-radius: 10px; }
+  .tab.active { background: linear-gradient(135deg, #b91c1c, #7f1d1d); color: #fff; border-color: #b91c1c; }
+  .panel[hidden] { display: none; }
+  .snow-follower { position: fixed; left: 0; top: 0; pointer-events: none; z-index: 9998; font-size: 16px; color: #ffffff; text-shadow: 0 0 6px #fff, 0 1px 2px rgba(191,219,254,.55); opacity: .95; }
+  .snow-bg { position: fixed; top: -16px; pointer-events: none; z-index: 0; color: #dbeafe; text-shadow: 0 0 5px #fff, 0 0 2px #fff; animation: snowBg linear infinite; }
+  @keyframes snowBg { 0% { transform: translate3d(0, -20px, 0) rotate(0deg); opacity: 0; } 10% { opacity: .9; } 90% { opacity: .85; } 100% { transform: translate3d(var(--sway, 12px), 110vh, 0) rotate(180deg); opacity: 0; } }
+  .snow-trail { position: fixed; pointer-events: none; z-index: 9998; font-size: 13px; color: #bfdbfe; text-shadow: 0 0 5px #fff, 0 0 2px #fff; animation: snowTrail 1.1s ease-out forwards; }
+  @keyframes snowTrail { from { opacity: .95; transform: translate(-50%, -50%) translateX(0) scale(.85) rotate(0deg); } to { opacity: 0; transform: translate(-50%, 20px) translateX(var(--drift, 0px)) scale(.55) rotate(24deg); } }
+  /* QQ 弹弹：弹性过渡 + 悬浮轻微上浮，点击回弹 */
+  .tab, .claim-type, .claim-preset, button, .notice-box {
+    transition: transform .32s cubic-bezier(.34,1.56,.64,1), background .2s ease, border-color .2s ease, box-shadow .2s ease, filter .2s ease, color .2s ease;
+  }
+  .tab:hover, .claim-type:hover, .claim-preset:hover { transform: translateY(-2px) scale(1.03); }
+  button:not(:disabled):hover { transform: translateY(-1px) scale(1.02); }
+  .tab:active, .claim-type:active, .claim-preset:active, button:not(:disabled):active { transform: scale(.96); }
+  @keyframes jellyPop { 0% { transform: scale(.92); } 55% { transform: scale(1.04); } 75% { transform: scale(.98); } 100% { transform: scale(1); } }
+  .tab, .claim-type { animation: jellyPop .45s cubic-bezier(.34,1.56,.64,1); }
+  .claim-type.active { transform: scale(1.02); }
+</style>
+</head>
+<body>
+  <div class="hdr">
+    <div class="light-strip" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="hdr-left">
+      <svg class="tree-svg" viewBox="0 0 24 28" aria-hidden="true">
+        <path d="M12 0.5l2.2 4H9.8L12 0.5z" fill="#fde047"/>
+        <path d="M12 3.5L4.5 13h15L12 3.5z" fill="#166534"/>
+        <path d="M12 8.5L2 19.5h20L12 8.5z" fill="#15803d"/>
+        <rect x="10" y="20" width="4" height="5" fill="#78350f"/>
+        <circle cx="8" cy="12.5" r="1.2" fill="#ef4444"/>
+        <circle cx="15" cy="15.5" r="1.2" fill="#fff7ed"/>
+        <circle cx="12" cy="17.5" r="1.1" fill="#fde047"/>
+      </svg>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.14-beta.1 先行版</span></h1>
+    </div>
+    <div class="hdr-right">
+      <span id="weatherTip"><svg class="gift-svg" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="14" height="9" rx="1.5" fill="#c62828"/><rect x="1" y="5" width="16" height="3" rx="1" fill="#b91c1c"/><rect x="8" y="5" width="2" height="11" fill="#fde047"/><path d="M9 5C7.5 2.8 5.2 2.6 5.2 4.4 5.2 5.6 7.2 5.8 9 5zM9 5c1.5-2.2 3.8-2.4 3.8-.6C12.8 5.6 10.8 5.8 9 5z" fill="#fde047"/></svg> 天气寒冷，各位请注意保暖！</span>
+      <button id="logBtn" type="button" title="查看更新日志"><svg class="bell-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a4 4 0 0 0-4 4c0 3-1.2 4.2-1.8 5.5h11.6C13.2 9.7 12 8.5 12 5.5a4 4 0 0 0-4-4z" fill="#fde047"/><circle cx="8" cy="13.5" r="1.4" fill="#fde047"/><path d="M6.2 14.2c.4.7 1 1.1 1.8 1.1s1.4-.4 1.8-1.1" fill="#b45309"/></svg>更新日志</button>
+    </div>
+  </div>
+  <div id="cloudNote" class="hint" style="margin:0 0 4px;"></div>
+  <div class="tabs" role="tablist">
+    <button type="button" class="tab active" data-panel="panelQuality">质检取数</button>
+    <button type="button" class="tab" data-panel="panelClaim">数据领取</button>
+    <button type="button" class="tab" data-panel="panelMore">更多功能</button>
+  </div>
+  <div id="claimRunStat" class="start">正在启动运行…</div>
+  <div id="noticeModal" hidden>
+    <div class="notice-box">
+      <h2><svg class="notice-tree" viewBox="0 0 24 28" aria-hidden="true"><path d="M12 1l3 5H9z" fill="#fde047"/><path d="M12 4L4 14h16z" fill="#166534"/><path d="M12 9L2 20h20z" fill="#15803d"/><rect x="10" y="20" width="4" height="5" fill="#78350f"/></svg>更新日志</h2>
+      <div id="noticeModalBody"></div>
+      <div class="notice-foot"><button id="noticeAck" class="primary" type="button">我已知晓</button></div>
+    </div>
+  </div>
+
+  <label for="token">TOKEN（Bearer 后面那串，过期才换）</label>
+  <textarea id="token" rows="2" spellcheck="false" placeholder="粘贴 TOKEN（eyJ 开头）"></textarea>
+  <div class="row">
+    <button id="save">保存 TOKEN</button>
+    <button id="autoTok">自动获取 TOKEN</button>
+    <span id="tokMsg" class="hint"></span>
+  </div>
+
+  <section id="panelQuality" class="panel">
+  <div class="sec">① 拉取条件</div>
+  <label for="pullDate">日期（选「完成」时按这天的完成时间 finishTime 筛；默认今天）</label>
+  <input id="pullDate" type="date">
+  <label>时间段（选填，只看几点到几点；完成按完成时间 finishTime，质检中按领取时间 claimTime；留空 = 不限）</label>
+  <div class="row" style="margin-top:0">
+    <input id="timeFrom" type="time">
+    <span class="hint">到</span>
+    <input id="timeTo" type="time">
+    <span class="hint">留空 = 全天</span>
+  </div>
+  <label>拉取内容（可多选；勾几项就一起拉，服务端按所选状态合并过滤）</label>
+  <div class="opts" id="modeBox">
+    <label><input type="checkbox" name="mode" value="done" checked>完成（所选日期完成：通过 / 通过含告警 / 不通过）</label>
+    <label><input type="checkbox" name="mode" value="zj">质检中（全部，不过滤日期，按领取时间）</label>
+    <label><input type="checkbox" name="mode" value="fj">待复检（全部，不过滤日期，按领取时间）</label>
+    <label><input type="checkbox" name="mode" value="all">全部状态（不过滤，最慢）</label>
+  </div>
+  <label for="limitNum">数量上限（选填，只要前 N 条；留空 = 全部。例如拉了 400 条只要 100 条就填 100，凑够 100 条会停止翻页不浪费）</label>
+  <input id="limitNum" type="number" min="1" placeholder="例如 100" style="width:110px">
+  <div class="row">
+    <button id="pull" class="primary">拉取</button>
+    <span id="pullMsg" class="hint"></span>
+  </div>
+  <div id="msg"></div>
+
+  <div id="pulled" hidden>
+    <div id="summary"></div>
+    <hr>
+    <div class="sec">② 只要哪些数据（按质检状态细化，默认全选）</div>
+    <div id="statusFilter" class="opts"></div>
+    <hr>
+    <div class="sec">③ 导出格式与列</div>
+    <div class="opts" id="fmtOpts">
+      <label><input type="radio" name="fmt" value="xlsx" checked>Excel 表格（.xlsx，链接可点）</label>
+      <label><input type="radio" name="fmt" value="csv">CSV（逗号分隔，带 BOM，Excel 可直接打开）</label>
+      <label><input type="radio" name="fmt" value="txt">TXT 文本（可直接粘贴进表格）</label>
+      <label id="txtNamesRow" style="display:none;margin-left:22px"><input type="checkbox" id="txtNames">TXT 只要数据集名称（一行一个）</label>
+      <label><input type="radio" name="fmt" value="md">Markdown 表格（.md）</label>
+      <label><input type="radio" name="fmt" value="json">JSON（全部字段）</label>
+    </div>
+    <div id="colBox" class="pad">
+      <label>Excel 只要这些列（取消勾选 = 不要这列）：</label>
+      <div id="cols" class="opts"></div>
+      <label for="ledgerDate">台账日期（Excel 的 A 列，选填；留空则 A 列留空）</label>
+      <input id="ledgerDate" type="date">
+    </div>
+    <div id="preview"></div>
+    <div class="row">
+      <button id="dl" class="primary">确定下载</button>
+      <span id="dlMsg" class="hint"></span>
+    </div>
+  </div>
+  </section>
+
+  <section id="panelClaim" class="panel" hidden>
+  <div class="sec">预刷数据集直接领取（批量）</div>
+  <div id="claimWarn" style="color:#177245;font-size:12px;margin:4px 0;font-weight:600;">开发完成，可能会存在bug，请及时反馈，这个家不能没有你</div>
+  <label>数据集分类（只领行车集 / 泊车集）</label>
+  <div class="claim-types" id="claimTypeBox">
+    <button type="button" class="claim-type active" data-type="driving">
+      <b>行车集</b><span>行车 OCC 真值预刷</span><em id="cntDriving">可用 -- 条</em>
+    </button>
+    <button type="button" class="claim-type" data-type="parking">
+      <b>泊车集</b><span>泊车 OCC 真值预刷</span><em id="cntParking">可用 -- 条</em>
+    </button>
+  </div>
+  <div class="row" style="margin-top:4px;flex-wrap:wrap">
+    <button id="claimRefresh" type="button" style="padding:4px 10px;font-size:12px">刷新两类库存</button>
+    <label style="display:flex;align-items:center;gap:4px;margin:0;font-size:12px;color:#555;cursor:pointer;"><input type="checkbox" id="claimAuto" checked style="margin:0">自动刷新（30秒）</label>
+    <span id="claimPoolInfo" class="hint"></span>
+  </div>
+  <label>领取范围</label>
+  <div class="opts" id="claimScopeBox">
+    <label><input type="radio" name="claimScope" value="0" checked>待质检（默认，qualityStatus=0）</label>
+    <label><input type="radio" name="claimScope" value="045">全部可领（待质检 / 待复检等，0/4/5）</label>
+  </div>
+  <label for="claimCount">本次领取条数（「直接领取」和自动「按条数领」共用这一个数量）：按当前库存实领，从库存中间向两侧选取、跨页自动凑够，底层每批最多 200 条提交；账号合计达到目标水位会拦截，硬上限默认 0 不封顶，填正数才裁剪</label>
+  <div class="row" style="margin-top:0">
+    <div class="claim-presets" id="claimPresets">
+      <button type="button" class="claim-preset" data-n="100">100 条</button>
+      <button type="button" class="claim-preset" data-n="200">200 条</button>
+      <button type="button" class="claim-preset" data-n="500">500 条</button>
+    </div>
+    <input id="claimCount" type="number" min="1" step="1" value="100" style="width:90px">
+  </div>
+  <div class="row">
+    <button id="claimBtn" class="primary" type="button">直接领取</button>
+    <span id="claimMsg" class="hint"></span>
+  </div>
+  <div id="claimAutoBox" class="claim-auto-panel">
+  <div class="row auto-goal-row" style="margin-top:2px;flex-wrap:wrap;gap:6px 14px">
+    <label style="white-space:nowrap;font-size:13px;cursor:pointer"><input type="radio" name="claimAutoGoal" value="target" checked> 补到目标总量</label>
+    <label style="white-space:nowrap;font-size:13px">目标 <input id="claimAutoTarget" type="number" min="1" step="1" value="300" style="width:74px"> 条</label>
+    <label style="white-space:nowrap;font-size:13px;cursor:pointer"><input type="radio" name="claimAutoGoal" value="amount"> 按上方条数领（领够即停）</label>
+  </div>
+  <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:8px 10px">
+    <button id="claimAutoStart" class="primary" type="button">开始补到目标</button>
+    <button id="claimAutoStop" type="button" disabled>停止</button>
+    <label for="claimBgMode" style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer;font-size:13px;color:#b91c1c;font-weight:600">
+      <input id="claimBgMode" type="checkbox" style="margin:0;width:auto"> 后台挂机（关弹窗继续）
+    </label>
+    <span id="claimAutoMsg" class="hint" style="flex:1;min-width:160px"></span>
+  </div>
+  <div class="hint" style="margin:2px 0 0;font-size:12px;line-height:1.5">上方填写的条数同时用于「直接领取」和下面的「按条数」自动模式；自动循环底层每批最多提交 200 条、末批按剩余收窄。自动领取二选一：<b>① 补到目标总量</b>——开始查一次当前合计作为基数（如 220），之后按每批实际到账条数累加，末批按剩余缺口收窄，贴住你设的目标（如 999）即停，中途不再每轮查余量、速度更快；<b>② 按上方条数领</b>——以上方“本次领取条数”作为总目标，领够即停。库存不足按实领；暂时无货、没凑到或库存未刷新时会持续等待重试、不再因连续几轮无货自动停止，可随时手动「停止」，仅接口异常/失败才中止。注意：累加口径代表“本次新领条数”，领取中若完成质检或释放，实时质检中会低于累加值；要边做边维持水位请用「更多功能 → 自动水位」。填正数硬上限时恢复每轮实时余量核对。沿用「后台挂机」勾选。</div>
+  <div id="claimBgBanner" hidden style="margin-top:6px;padding:6px 10px;border-radius:8px;background:#fff4e5;color:#b06000;font-size:12px;line-height:1.5"></div>
+  </div>
+  <div class="row" id="claimCopyRow" hidden>
+    <button id="claimCopyNames" type="button">复制本次领取名称</button>
+    <span id="claimCopyMsg" class="hint"></span>
+  </div>
+  <div id="claimConfirm" hidden>
+    <div id="claimConfirmText"></div>
+    <div class="row">
+      <button id="claimConfirmBtn" class="primary" type="button">确认领取</button>
+      <button id="claimCancelBtn" type="button">取消</button>
+    </div>
+  </div>
+  </section>
+
+  <section id="panelMore" class="panel" hidden>
+  <div id="moreMenu">
+    <div class="sec">更多功能</div>
+    <div class="more-menu">
+      <button type="button" class="more-entry" data-more="probe">
+        <b>无效数据筛选</b>
+        <span>排查质检中数据是否缺少照片 / 点云 / 视频，可复制名称或导出 CSV</span>
+      </button>
+      <button type="button" class="more-entry" data-more="guard">
+        <b>自动水位</b>
+        <span>行车 + 泊车总量监控，低于阈值按批自动补领，支持后台挂机小窗</span>
+      </button>
+    </div>
+  </div>
+
+  <div id="moreProbe" hidden>
+    <button type="button" class="more-back" data-more-back>← 返回更多功能</button>
+    <div class="sec">无效数据筛选（仅质检中）</div>
+    <div class="hint" style="margin:4px 0">核对质检中数据的照片 / 点云 / 视频是否已挂载；素材为空的会列出来，可复制名称或导出 CSV。查询失败的记录单独计数，不计入无效数据。</div>
+    <div class="row" style="margin-top:6px">
+      <button id="probeBtn" class="primary" type="button">开始排查</button>
+      <span id="probeMsg" class="hint"></span>
+    </div>
+    <div id="probeSummary" class="pad" style="margin-top:6px"></div>
+    <div id="probeResult" hidden>
+      <div class="row" style="margin-top:6px">
+        <button id="probeCopyNames" type="button">复制名称</button>
+        <button id="probeExportCsv" type="button">导出 CSV</button>
+        <span id="probeCopyMsg" class="hint"></span>
+      </div>
+      <div id="probeTable" class="pad"></div>
+    </div>
+  </div>
+
+  <div id="moreGuard" hidden>
+    <button type="button" class="more-back" data-more-back>← 返回更多功能</button>
+    <div id="claimGuardBox" style="margin-top:8px;padding:8px 10px;border:1px dashed #d6a05b;border-radius:10px;background:rgba(255,247,237,.7)">
+      <label style="font-weight:600;color:#b45309">自动水位 · 水位守护（行车 + 泊车总量监控，低于阈值自动补领）</label>
+      <div class="row" style="margin-top:4px;flex-wrap:wrap;gap:8px 12px">
+        <label style="white-space:nowrap;font-size:13px">目标水位 <input id="guardHigh" type="number" min="1" step="1" value="300" style="width:72px"> 条</label>
+        <label style="white-space:nowrap;font-size:13px">每批补 <input id="guardBatch" type="number" min="1" step="1" value="200" style="width:72px"> 条</label>
+        <label style="white-space:nowrap;font-size:13px">检查间隔 <input id="guardInterval" type="number" min="10" step="10" value="60" style="width:64px"> 秒</label>
+        <label style="white-space:nowrap;font-size:13px">硬上限 <input id="guardCap" type="number" min="0" step="1" value="0" style="width:72px"> 条（0=不限）</label>
+      </div>
+      <div class="hint" style="margin:4px 0 2px">行车与泊车「质检中」<b>合计</b> ≤（目标水位 − 每批数量）时守护才补领（默认合计 ≤100 才领）；按选中的车型与范围取数，上一批未到账时按在途量不重复补。硬上限默认 <b>0 = 不限制总量</b>，如需封顶可填正数。合计达到目标水位时手动领取也会拦截；仅当硬上限为正数时才按硬顶裁剪。结束 / 异常会通知。</div>
+      <div class="row" style="margin-top:0;flex-wrap:wrap">
+        <button id="claimGuardStart" class="primary" type="button">开启水位守护</button>
+        <button id="claimGuardStop" type="button" disabled>停止守护</button>
+        <span id="claimGuardMsg" class="hint" style="flex:1;min-width:160px"></span>
+      </div>
+      <label class="guard-bg-label" style="display:inline-flex;align-items:center;gap:4px;margin-top:6px;white-space:nowrap;cursor:pointer;font-size:13px;color:#b91c1c;font-weight:600">
+        <input id="guardBgMode" type="checkbox" style="margin:0;width:auto"> 后台挂机（关弹窗继续，弹出可最小化运行窗）
+      </label>
+      <div class="row" id="claimGuardCopyRow" hidden style="margin-top:6px">
+        <button id="claimGuardCopyNames" type="button">复制本次领取名称</button>
+        <span id="claimGuardCopyMsg" class="hint"></span>
+      </div>
+    </div>
+  </div>
+  </section>
+
+  <script>
+  // 脚本缓存版本号跟随页面版本：3.0.5 → v=305，3.0.6 → v=306；首次下载后第二次本地命中，改脚本发版时同步 bump
+  (function () {
+    var v = "314";
+    var s1 = document.createElement("script");
+    s1.src = "xlsx-lite.js?v=" + v;
+    s1.onload = function () {
+      var s2 = document.createElement("script");
+      s2.src = "app.js?v=" + v;
+      document.body.appendChild(s2);
+    };
+    document.body.appendChild(s1);
+  })();
+</script>
+</body>
+</html>
