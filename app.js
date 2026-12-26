@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.13.3修复版";
+  const VERSION = "3.0.14正式版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -41,7 +41,107 @@
     try { json = await res.json(); } catch { json = null; }
     return { status: res.status, ok: res.ok, json };
   }
+  // ===================== 先行版（beta）访问门禁 =====================
+  // 仅 beta/config.json 显式 betaGate=true 时启用：用 SACP TOKEN 解出的工号/姓名做前端白名单。
+  // 这是防同事误开的“前端软门禁”，不是服务端鉴权（公开仓库 JS 可被查看/绕过）；
+  // 接口安全仍由使用者本人 TOKEN 保证，前端不内置任何令牌。
+  const BETA = {
+    enabled: false,
+    authed: false,
+    allowEmp: [],
+    allowName: [],
+    ready: null,
+    resolveReady: null
+  };
+  BETA.ready = new Promise(res => { BETA.resolveReady = res; });
+
+  function betaIdentity() {
+    const tok = getToken();
+    if (!tok) return { tok: "", emp: "", owner: "", ok: false };
+    const emp = String(tokenEmployeeNo(tok) || "");
+    const owner = String(tokenOwner(tok) || "");
+    const ok = BETA.allowEmp.some(x => x && emp === String(x)) ||
+               BETA.allowName.some(x => x && owner === String(x));
+    return { tok, emp, owner, ok };
+  }
+
+  function betaMaskRender(state, info) {
+    let mask = document.getElementById("betaGateMask");
+    if (!mask) {
+      mask = document.createElement("div");
+      mask.id = "betaGateMask";
+      mask.style.cssText = "position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:24px;background:linear-gradient(160deg,#fff5f5,#fde8e8);font-family:system-ui,'Microsoft YaHei',sans-serif;";
+      document.body.appendChild(mask);
+    }
+    const btnStyle = "padding:8px 16px;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;border:1px solid #e0b4b4;";
+    let main = "";
+    if (state === "checking") {
+      main = `<div style="font-size:15px;font-weight:800;color:#a51f18">正在校验先行版权限…</div>
+              <div style="margin-top:8px;font-size:13px;color:#8a6a6a">正在读取 SACP 登录态，请稍候。</div>`;
+    } else if (state === "notoken") {
+      main = `<div style="font-size:17px;font-weight:800;color:#a51f18">未检测到登录态</div>
+              <div style="margin-top:10px;font-size:13px;line-height:1.7;color:#7a5a5a">请用已登录授权账号的 Edge，并通过「SACP 质检取数」云壳打开本页；<br>登录 SACP 后点下方按钮重新检测。</div>
+              <div id="betaWho" style="margin-top:8px;font-size:12px;color:#9a6a6a"></div>
+              <div style="margin-top:18px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+                <button id="betaRetry" style="${btnStyle}background:#a51f18;color:#fff;border-color:#a51f18">重新检测</button>
+                <button id="betaHome" style="${btnStyle}background:#fff;color:#a51f18">返回正式版</button>
+              </div>`;
+    } else {
+      main = `<div style="font-size:17px;font-weight:800;color:#a51f18">先行版仅限授权账号</div>
+              <div style="margin-top:10px;font-size:13px;line-height:1.7;color:#7a5a5a">当前 SACP 账号不在先行版白名单内。<br>请切换到授权账号后重新检测。</div>
+              <div id="betaWho" style="margin-top:8px;font-size:12px;color:#9a6a6a"></div>
+              <div style="margin-top:18px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+                <button id="betaRetry" style="${btnStyle}background:#a51f18;color:#fff;border-color:#a51f18">重新检测</button>
+                <button id="betaHome" style="${btnStyle}background:#fff;color:#a51f18">返回正式版</button>
+              </div>`;
+    }
+    mask.innerHTML = `<div style="max-width:380px;width:100%;background:#fff;border:1px solid #f3c9c9;border-radius:16px;box-shadow:0 12px 40px rgba(165,31,24,.15);padding:28px 24px;text-align:center">${main}</div>`;
+    const who = mask.querySelector("#betaWho");
+    if (who && info && (info.owner || info.emp)) who.textContent = `当前账号：${info.owner || ""} ${info.emp || ""}`;
+    const rb = mask.querySelector("#betaRetry");
+    if (rb) rb.onclick = () => location.reload();
+    const hb = mask.querySelector("#betaHome");
+    if (hb) hb.onclick = () => { location.href = "../"; };
+  }
+
+  function betaMaskRemove() {
+    const m = document.getElementById("betaGateMask");
+    if (m) m.remove();
+  }
+
+  async function betaGateStart() {
+    if (!BETA.enabled) { BETA.authed = true; BETA.resolveReady(true); return; }
+    betaMaskRender("checking");
+    const deadline = Date.now() + 20000;
+    let info = betaIdentity();
+    while (!info.tok && Date.now() < deadline) {
+      await sleep(600); // 等云壳自动取 TOKEN / 启动回填
+      info = betaIdentity();
+    }
+    info = betaIdentity();
+    if (info.ok) {
+      BETA.authed = true;
+      betaMaskRemove();
+      BETA.resolveReady(true);
+    } else {
+      BETA.authed = false;
+      betaMaskRender(info.tok ? "denied" : "notoken", info);
+      BETA.resolveReady(false);
+    }
+  }
+
+  // 网络层统一闸门：beta 未授权前不发出任何 SACP 业务请求（含后台挂机自动领取）
+  async function betaEnsure() {
+    if (!BETA.enabled) return true;
+    await BETA.ready;
+    return BETA.authed;
+  }
+
   async function callApi(p) {
+    if (BETA.enabled) {
+      const allowed = await betaEnsure();
+      if (!allowed) throw new Error("先行版未授权：当前 SACP 账号不在白名单");
+    }
     try { return await directRequest(p); }
     catch (netErr) { return await extSend("sacp-api", p); }
   }
@@ -78,7 +178,12 @@
       preprocess: "https://sacp.seres.cn/gateway/sacp-label-train-server/api/prebrush/datasets/page"
     },
     claimPageSize: 500,      // 池子列表接口每页最多 500（实测）
-    claimBatchSize: 200      // 领取接口每批提交数量
+    claimBatchSize: 200,     // 领取接口每批提交数量
+    // 先行版门禁（仅 beta/config.json 开启；正式版恒为关闭）
+    channel: "",             // "beta" = 先行通道
+    betaGate: false,         // 是否启用按 SACP 工号/姓名的前端白名单
+    betaAllowEmployeeNos: [],
+    betaAllowNames: []
   };
   let CFG = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
 
@@ -233,6 +338,39 @@
 
   function getToken() {
     return sanitizeToken($("token").value);
+  }
+
+  // 账号收纳条：登录成功显示姓名/工号，TOKEN 默认折叠，只在展开时可见
+  function setAcctOpen(open) {
+    const detail = $("acctDetail");
+    const btn = $("acctToggle");
+    if (detail) detail.hidden = !open;
+    if (btn) btn.textContent = open ? "收起" : "查看";
+  }
+  function renderAcct() {
+    const box = $("acctBox");
+    if (!box) return;
+    const t = getToken();
+    const name = t ? tokenOwner(t) : "";
+    const emp = t ? tokenEmployeeNo(t) : "";
+    const nm = $("acctName");
+    const em = $("acctEmp");
+    const cp = $("acctCopy");
+    box.classList.toggle("on", !!t);
+    if (nm) nm.textContent = !t ? "未获取登录态" : (name || "已保存 TOKEN");
+    if (em) {
+      const exp = t ? tokenExpInfo(t) : null;
+      if (exp && exp.expired) {
+        em.textContent = "TOKEN 已过期，请重新获取或粘贴";
+        em.style.color = "#d83931";
+      } else {
+        em.style.color = "";
+        em.textContent = emp
+          ? ("工号 " + emp)
+          : (t ? "未能从 TOKEN 解析工号" : "点右侧「获取」，或展开手动粘贴");
+      }
+    }
+    if (cp) cp.disabled = !t;
   }
 
   function setMsg(text, cls) {
@@ -590,12 +728,12 @@
       const r = await extSend("sacp-get-token");
       if (!r || !r.token) {
         const detail = (r && r.error) ? String(r.error).replace(/^没找到有效 TOKEN，?/, "") : "请先在浏览器打开并登录 sacp.seres.cn，或手动粘贴";
-        if (userClicked) $("tokMsg").textContent = "自动获取失败：" + detail;
+        if (userClicked) { $("tokMsg").textContent = "自动获取失败：" + detail; setAcctOpen(true); }
         return false;
       }
       const nt = sanitizeToken(r.token);
       if (!nt) {
-        if (userClicked) $("tokMsg").textContent = "自动获取失败：返回内容里没有可用 TOKEN";
+        if (userClicked) { $("tokMsg").textContent = "自动获取失败：返回内容里没有可用 TOKEN"; setAcctOpen(true); }
         return false;
       }
       const cur = getToken();
@@ -604,6 +742,7 @@
       // 壳扫描可能抓到过期/刷新令牌：静默启动时不用它覆盖仍有效的手动 TOKEN
       if (nInfo.expired && cur && !cInfo.expired && nt !== cur) {
         $("token").value = cur;
+        renderAcct();
         $("tokMsg").textContent = "自动扫描到的 TOKEN 已过期，已保留当前 TOKEN（" + (tokenOwner(cur) || ("尾号 " + tokenTail(cur))) + "）；如需切换账号请手动粘贴";
         return true;
       }
@@ -613,10 +752,11 @@
       $("tokMsg").textContent = nInfo.expired
         ? "获取到的 TOKEN 已过期，请重新登录 SACP 后再点「获取」，或手动粘贴最新值"
         : `已自动${userClicked ? "获取" : "更新"} TOKEN（${nm || "已识别"}，${fromTxt}）✓`;
+      renderAcct();
       renderPreview();
       return true;
     } catch (e) {
-      if (userClicked) $("tokMsg").textContent = "自动获取失败：" + String((e && e.message) || e);
+      if (userClicked) { $("tokMsg").textContent = "自动获取失败：" + String((e && e.message) || e); setAcctOpen(true); }
       return false;
     }
   }
@@ -639,6 +779,7 @@
     const t = getToken();
     if (!t) { $("tokMsg").textContent = "TOKEN 为空"; return; }
     $("token").value = t;
+    renderAcct();
     const expired = tokenExpInfo(t).expired;
     extSend("sacp-save-token", { token: t }).then(() => {
       $("tokMsg").textContent = expired ? "已保存，但这串 TOKEN 已过期，请求仍会 401，建议重新获取最新值" : "已保存 ✓";
@@ -646,6 +787,35 @@
     }).catch(e => { $("tokMsg").textContent = "保存失败：" + e.message; });
     renderPreview();
   });
+
+  // 账号条：展开/收起 TOKEN、复制、手动粘贴时实时刷新姓名
+  const acctToggleBtn = $("acctToggle");
+  if (acctToggleBtn) {
+    acctToggleBtn.addEventListener("click", () => {
+      const detail = $("acctDetail");
+      const open = !detail || detail.hidden;
+      setAcctOpen(open);
+      if (open) { const ta = $("token"); if (ta) ta.focus(); }
+    });
+  }
+  const acctCopyBtn = $("acctCopy");
+  if (acctCopyBtn) {
+    acctCopyBtn.addEventListener("click", async () => {
+      const t = getToken();
+      if (!t) { $("tokMsg").textContent = "TOKEN 为空，无法复制"; setAcctOpen(true); return; }
+      const old = acctCopyBtn.textContent;
+      try {
+        await navigator.clipboard.writeText(t);
+        acctCopyBtn.textContent = "已复制";
+        setTimeout(() => { acctCopyBtn.textContent = old; }, 1200);
+      } catch (e) {
+        $("tokMsg").textContent = "复制失败，请展开后手动选择复制";
+        setAcctOpen(true);
+      }
+    });
+  }
+  const tokenArea = $("token");
+  if (tokenArea) tokenArea.addEventListener("input", () => renderAcct());
 
   $("pull").addEventListener("click", async () => {
     const token = getToken();
@@ -673,6 +843,7 @@
     }
 
     $("token").value = token;
+    renderAcct();
     extSend("sacp-save-token", { token }).catch(() => {});
     $("pull").disabled = true;
     $("pulled").hidden = true;
@@ -761,6 +932,61 @@
     syncFmtSub();
     renderPreview();
   });
+
+  // ---------- 勾选项收纳为下拉（只外包 details，不改动 input/name/取值与既有事件） ----------
+  function ddShortLabel(lab) {
+    let t = ((lab && lab.textContent) || "").replace(/\s+/g, " ").trim();
+    t = t.replace(/^\[\d+\]\s*/, "");
+    return t.split(/[（(]/)[0].trim();
+  }
+  function enhanceDropdown(container, kind) {
+    if (!container || container.closest(".dd")) return;
+    const single = kind === "single";
+    const d = document.createElement("details");
+    d.className = "dd";
+    const summary = document.createElement("summary");
+    summary.innerHTML = '<span class="dd-text"></span><span class="dd-arrow">▾</span>';
+    const textEl = summary.querySelector(".dd-text");
+    const panel = document.createElement("div");
+    panel.className = "dd-panel";
+    const body = document.createElement("div");
+    panel.appendChild(body);
+
+    container.parentNode.insertBefore(d, container);
+    body.appendChild(container);
+    d.appendChild(summary);
+    d.appendChild(panel);
+
+    function update() {
+      if (single) {
+        const checked = container.querySelector('input[type="radio"]:checked');
+        textEl.textContent = checked ? ddShortLabel(checked.closest("label")) : "请选择";
+        d.title = textEl.textContent;
+        return;
+      }
+      const all = Array.from(container.querySelectorAll('input[type="checkbox"]'));
+      const on = all.filter(i => i.checked);
+      if (!all.length) { textEl.textContent = "拉取后显示可选项"; d.title = ""; return; }
+      const names = on.map(i => ddShortLabel(i.closest("label"))).filter(Boolean);
+      d.title = names.join("、");
+      if (!on.length) textEl.textContent = "未选择";
+      else if (on.length === all.length) textEl.textContent = `全部（${all.length} 项）`;
+      else if (names.length <= 2) textEl.textContent = names.join("、");
+      else textEl.textContent = `${names[0] || "已选"} 等 ${on.length} 项`;
+    }
+
+    container.addEventListener("change", () => {
+      update();
+      if (single) setTimeout(() => { d.open = false; }, 0);
+    });
+    // #statusFilter 拉取后整体重建内部 DOM，用子节点观察刷新摘要（不观察勾选属性，避免重复触发）
+    try { new MutationObserver(update).observe(container, { childList: true, subtree: true }); } catch (e) {}
+    document.addEventListener("pointerdown", (e) => { if (d.open && !d.contains(e.target)) d.open = false; });
+    update();
+  }
+  enhanceDropdown($("modeBox"), "multi");
+  enhanceDropdown($("statusFilter"), "multi");
+  enhanceDropdown($("fmtOpts"), "single");
 
   // 按勾选的列组装表头与二维数据（Excel/CSV/TSV/Markdown 共用）
   function buildTable() {
@@ -863,14 +1089,14 @@
   let CLAIM_COUNTS_LOADED = false; // 首次切到「数据领取」面板才查库存，加快弹窗打开
   // 本次运行内被服务端拒绝（质检中/已被领等）的数据集 id，刷新候选后不再捞，避免反复撞同一条
   const CLAIM_SKIP_IDS = new Set();
-  // 紧急停用开关（3.0.13.1）：自动领取循环 / 水位守护 / 后台挂机统一禁用，手动「直接领取」不受影响。
-  // 恢复时改 false 并重新发版；已打开的旧挂机窗需手动关闭，旧页面不会被远程终止。
+  // 紧急停用开关（正式版）：自动领取循环 / 水位守护 / 后台挂机统一禁用，手动「直接领取」不受影响。
+  // 恢复时改 false、解除按钮 disabled 与维护红条并升缓存号重新发版；已打开的旧挂机窗需手动关闭。
   const AUTO_CLAIM_DISABLED = true;
   const AUTO_DISABLE_MSG = "自动领取、水位守护和后台挂机因问题临时停用，手动「直接领取」仍可使用；恢复时间另行通知。";
+  const CLAIM_AUTO_KEY = "sacp_claim_auto";
   // 手动领取防重入；提交结果未知（超时/网络/5xx 等）时熔断，需人工核对台账后解锁，避免盲目重复领取
   let CLAIM_MANUAL_BUSY = false;
   let CLAIM_NEED_RECONCILE = false;
-  const CLAIM_AUTO_KEY = "sacp_claim_auto";
 
   // ---------- 后台挂机：勾选后由扩展另开一个后台标签跑领取循环，关闭弹窗不中断 ----------
   const CLAIM_BG_PREF = "sacp_claim_bg_pref";
@@ -957,11 +1183,22 @@
     // 运行结束恢复时，按当前口径重新禁用另一组输入
     if (!disabled && typeof syncAutoGoalUI === "function") syncAutoGoalUI();
   }
+  // 领取范围：0=待质检；45=待复检（4/5）；all=全部（0/4/5）。兼容旧值 045。
+  function normalizeClaimScope(s) {
+    if (s === "4" || s === "45") return "45";
+    if (s === "all" || s === "045" || s === "0,4,5") return "all";
+    return "0";
+  }
   function claimScopeVal() {
     const r = document.querySelector('#claimScopeBox input[name="claimScope"]:checked');
-    return r ? r.value : "0";
+    return normalizeClaimScope(r ? r.value : "0");
   }
-  function claimScopeName(scope) { return scope === "045" ? "全部可领（0/4/5）" : "待质检（0）"; }
+  function claimScopeName(scope) {
+    const s = normalizeClaimScope(scope);
+    if (s === "45") return "待复检（4/5）";
+    if (s === "all") return "全部可领（0/4/5）";
+    return "待质检（0）";
+  }
   function claimListUrl() {
     const apis = CFG.claimListApis || DEFAULT_CONFIG.claimListApis;
     return apis.preprocess || DEFAULT_CONFIG.claimListApis.preprocess;
@@ -972,7 +1209,12 @@
       name: null,
       datasetTypeCode: info.code,
       statusList: [8],
-      qualityStatusList: scope === "045" ? [0, 4, 5] : [0],
+      qualityStatusList: (function () {
+        const s = normalizeClaimScope(scope);
+        if (s === "45") return [4, 5];
+        if (s === "all") return [0, 4, 5];
+        return [0];
+      })(),
       pageNo,
       pageSize
     };
@@ -1679,8 +1921,16 @@
     const capEl = $("guardCap");
     const capRaw = capEl ? parseInt(capEl.value, 10) : NaN;
     let cap = Number.isFinite(capRaw) && capRaw > 0 ? capRaw : 0; // 0/留空 = 不设硬上限
-    if (cap > 0 && cap < high) cap = high; // 封顶时兜底，避免可领空间为负
+    if (cap > 0 && cap < high) cap = high; // 自动/守护封顶时兜底，避免可领空间为负
     return { high, cap };
+  }
+  // 手动「直接领取」专用：只认用户在「硬上限」里显式填写的正数。
+  // 不读目标水位 high，也不做 cap=max(cap,high) 兜底，因此下方“补到目标总量/目标水位”
+  // 填多少都不会拦截上方手动领取；cap=0/留空/非法一律不限制、不查账号合计。
+  function readManualCap() {
+    const el = $("guardCap");
+    const v = el ? parseInt(el.value, 10) : NaN;
+    return Number.isFinite(v) && v > 0 ? v : 0;
   }
   // 本人行车 + 泊车「质检中」合计
   async function queryMyTotalPair(token) {
@@ -1869,27 +2119,28 @@
     const n = parseInt($("claimCount").value, 10);
     if (!(n > 0)) { claimSetMsg("领取数量必须是正整数", "err"); return; }
     const type = CLAIM_TYPE, info = CLAIM_TYPES[type], scope = claimScopeVal();
-    const { high, cap } = claimLimits();
+    const cap = readManualCap(); // 手动与下方“补到目标总量/目标水位”完全无关，仅受显式正数硬上限约束
     resetClaimConfirm();
     $("claimBtn").disabled = true;
-    claimSetMsg("正在核对账号质检中余量与" + info.name + "库存…");
+    claimSetMsg("正在核对" + info.name + "库存…");
     try {
-      let mine;
-      try {
-        mine = await queryMyTotalPair(token);
-      } catch (e) {
-        // 查不到本人余量就无法保证不超上限：安全优先，阻断本次提交
-        claimSetMsg("领取中止：无法获取账号质检中合计（" + (e && e.message ? e.message : e) + "），为避免超领未提交，请重试。", "err");
-        return;
-      }
-      if (mine.total >= high) {
-        claimSetMsg(`当前行车${mine.driving}/泊车${mine.parking}，合计 ${mine.total} 条已达目标水位 ${high}，手动领取被拦截；如确需继续领取，请在下方调高「目标水位」后再试（硬上限已默认不限制）。`, "err");
-        return;
-      }
-      const room = cap > 0 ? Math.floor(cap - mine.total) : Infinity;
-      if (cap > 0 && room < 1) {
-        claimSetMsg(`账号合计 ${mine.total} 条已达硬上限 ${cap}，不能再领；如需放开可把硬上限改为 0。`, "err");
-        return;
+      let mineTotal = null;
+      let room = Infinity;
+      if (cap > 0) {
+        // 只有设置了正数硬上限，才需要查账号合计来裁剪；查询失败时为保证硬顶不被突破而中止
+        let mine;
+        try {
+          mine = await queryMyTotalPair(token);
+        } catch (e) {
+          claimSetMsg("领取中止：你设置了硬上限 " + cap + "，但无法获取账号质检中合计（" + (e && e.message ? e.message : e) + "）；如不需要硬上限，可把它改为 0 后直接领取。", "err");
+          return;
+        }
+        mineTotal = mine.total;
+        room = Math.floor(cap - mine.total);
+        if (room < 1) {
+          claimSetMsg(`账号合计 ${mine.total} 条已达你设置的硬上限 ${cap}，未提交。该限制只来自「硬上限」，与下方“补到目标总量/目标水位”无关；不需要封顶可把硬上限改为 0 后直接领取。`, "err");
+          return;
+        }
       }
       const total = await queryClaimTotal(token, type, scope);
       CLAIM_COUNTS[type] = total;
@@ -1900,7 +2151,7 @@
       if (effectiveCount < 1) { claimSetMsg("当前可领取数量为 0（库存不足或触发硬上限），未提交。", "err"); return; }
       CLAIM_PENDING = {
         type, scope, count: effectiveCount, requested: n, available: total,
-        mineTotal: mine.total, cap
+        mineTotal, cap
       };
       await executeClaim(CLAIM_PENDING);
     } catch (e) {
@@ -2112,7 +2363,8 @@
     }
     try {
       if (cfg.scope) {
-        const rb = document.querySelector(`#claimScopeBox input[name="claimScope"][value="${cfg.scope}"]`);
+        const sc = normalizeClaimScope(cfg.scope); // 兼容旧挂机任务配置里的 045
+        const rb = document.querySelector(`#claimScopeBox input[name="claimScope"][value="${sc}"]`);
         if (rb) { rb.checked = true; rb.dispatchEvent(new Event("change")); }
       }
       if (cfg.type) {
@@ -2271,6 +2523,10 @@
       if (j.claimListApis && typeof j.claimListApis === "object") merged.claimListApis = Object.assign({}, DEFAULT_CONFIG.claimListApis, j.claimListApis);
       if (Number(j.claimPageSize) > 0) merged.claimPageSize = Number(j.claimPageSize);
       if (Number(j.claimBatchSize) > 0) merged.claimBatchSize = Number(j.claimBatchSize);
+      merged.channel = typeof j.channel === "string" ? j.channel : "";
+      merged.betaGate = j.betaGate === true;
+      merged.betaAllowEmployeeNos = Array.isArray(j.betaAllowEmployeeNos) ? j.betaAllowEmployeeNos.map(String) : [];
+      merged.betaAllowNames = Array.isArray(j.betaAllowNames) ? j.betaAllowNames.map(String) : [];
       merged.latestVersion = typeof j.latestVersion === "string" ? j.latestVersion : "";
       merged.notice = typeof j.notice === "string" ? j.notice : "";
       if (Array.isArray(j.changelog)) {
@@ -2395,8 +2651,15 @@
   (async () => {
     const cfgSrc = await loadConfig();
     applyConfigUI(cfgSrc);
-    // 新公告自动弹一次：与本地已读标记一致则不重复弹；后台挂机标签不弹窗遮挡
-    if (!CLAIM_BG.isBgTab) showNotice(false);
+    // 先行版门禁：开启后先遮罩校验账号，token 由下方自动获取流程填充，门禁自行轮询等待
+    if (CFG.betaGate) {
+      BETA.enabled = true;
+      BETA.allowEmp = CFG.betaAllowEmployeeNos || [];
+      BETA.allowName = CFG.betaAllowNames || [];
+      betaGateStart();
+    }
+    // 新公告自动弹一次：与本地已读标记一致则不重复弹；后台挂机标签不弹窗遮挡；门禁未决时不弹
+    if (!CLAIM_BG.isBgTab && !CFG.betaGate) showNotice(false);
     const td = fmtDay(new Date());
     $("pullDate").value = td;
     $("ledgerDate").value = td;
@@ -2405,6 +2668,7 @@
     let savedTok = "";
     try { const r = await extSend("sacp-saved-token"); savedTok = (r && r.token) || ""; } catch (e) {}
     $("token").value = savedTok || DEFAULT_TOKEN;
+    renderAcct();
     // 启动静默自动获取/更新 TOKEN；库存仍延后到切到「数据领取」面板再查
     await autoGetToken(false);
   })();
