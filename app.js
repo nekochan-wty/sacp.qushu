@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.13圣诞特别版";
+  const VERSION = "3.0.13.1紧急停用版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -807,6 +807,10 @@
   let CLAIM_COUNTS_LOADED = false; // 首次切到「数据领取」面板才查库存，加快弹窗打开
   // 本次运行内被服务端拒绝（质检中/已被领等）的数据集 id，刷新候选后不再捞，避免反复撞同一条
   const CLAIM_SKIP_IDS = new Set();
+  // 紧急停用开关（3.0.13.1）：自动领取循环 / 水位守护 / 后台挂机统一禁用，手动「直接领取」不受影响。
+  // 恢复时改 false 并重新发版；已打开的旧挂机窗需手动关闭，旧页面不会被远程终止。
+  const AUTO_CLAIM_DISABLED = true;
+  const AUTO_DISABLE_MSG = "自动领取、水位守护和后台挂机因问题临时停用，手动「直接领取」仍可使用；恢复时间另行通知。";
   const CLAIM_AUTO_KEY = "sacp_claim_auto";
 
   // ---------- 后台挂机：勾选后由扩展另开一个后台标签跑领取循环，关闭弹窗不中断 ----------
@@ -884,7 +888,7 @@
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
   function syncClaimAuthUI() {
     const running = CLAIM_AUTO_RUNNING;
-    ["claimAutoStart", "claimGuardStart"].forEach(id => { const b = $(id); if (b) b.disabled = running; });
+    ["claimAutoStart", "claimGuardStart"].forEach(id => { const b = $(id); if (b) b.disabled = running || AUTO_CLAIM_DISABLED; });
     ["claimAutoStop", "claimGuardStop"].forEach(id => { const b = $(id); if (b) b.disabled = !running; });
   }
   function setClaimControlsDisabled(disabled) {
@@ -1285,6 +1289,12 @@
   }
 
   async function runAutoClaim() {
+    if (AUTO_CLAIM_DISABLED) {
+      CLAIM_AUTO_RUNNING = false;
+      claimAutoSetMsg(AUTO_DISABLE_MSG, "err");
+      try { syncClaimAuthUI(); } catch (e) {}
+      return;
+    }
     const form = readAutoClaimForm();
     if (form.error) {
       claimAutoSetMsg(form.error, "err");
@@ -1615,6 +1625,12 @@
     });
   }
   async function runGuardClaim(cfg0) {
+    if (AUTO_CLAIM_DISABLED) {
+      CLAIM_AUTO_RUNNING = false;
+      guardSetMsg(AUTO_DISABLE_MSG, "err");
+      try { syncClaimAuthUI(); } catch (e) {}
+      return;
+    }
     let token, cfg;
     if (cfg0 && cfg0.mode === "guard") {
       token = getToken();
@@ -1804,6 +1820,7 @@
     claimSetMsg("已取消", "");
   });
   $("claimAutoStart").addEventListener("click", async () => {
+    if (AUTO_CLAIM_DISABLED) { claimAutoSetMsg(AUTO_DISABLE_MSG, "err"); return; }
     // 后台执行标签内，或未勾选后台挂机：走本页循环
     if (CLAIM_BG.isBgTab || !bgPrefOn()) { runAutoClaim(); return; }
     // 勾选后台挂机：校验后让扩展另开后台标签承接
@@ -1833,6 +1850,7 @@
 
   // 水位守护开始：同样支持后台标签 / 弹窗内两种运行方式
   $("claimGuardStart").addEventListener("click", async () => {
+    if (AUTO_CLAIM_DISABLED) { guardSetMsg(AUTO_DISABLE_MSG, "err"); return; }
     if (CLAIM_BG.isBgTab || !bgPrefOn()) { runGuardClaim(); return; }
     const form = readGuardForm();
     if (form.error) { guardSetMsg(form.error, "err"); return; }
@@ -1964,6 +1982,14 @@
     document.body.classList.add("claim-run");
     renderClaimRunStat();
     setInterval(renderClaimRunStat, 800);
+    if (AUTO_CLAIM_DISABLED) {
+      CLAIM_BG.endReason = "disabled";
+      const stopStat = $("claimRunStat");
+      if (stopStat) { stopStat.className = "end"; stopStat.textContent = "自动领取 / 水位守护已临时停用"; }
+      claimAutoSetMsg(AUTO_DISABLE_MSG, "err");
+      guardSetMsg(AUTO_DISABLE_MSG, "err");
+      return;
+    }
     const banner = $("claimBgBanner");
     if (banner) {
       banner.hidden = false;
