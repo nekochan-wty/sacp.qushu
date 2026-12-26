@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.14-beta.5先行版";
+  const VERSION = "3.0.14-beta.6先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -258,29 +258,27 @@
     pageNo: 1, pageSize: DEFAULT_CONFIG.pageSize
   };
 
-  // 从 TOKEN（JWT）里解出本人姓名：导出 Excel 的质检员列一律填这个，保证和密钥的人一致
-  function tokenOwner(token) {
+  // 解析 JWT payload（不校验签名，仅用于展示/工号/过期判断；鉴权仍以服务端为准）
+  function parseJwtClaims(token) {
     try {
       const part = String(token || "").split(".")[1] || "";
-      if (!part) return "";
+      if (!part) return null;
       const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
       const bin = atob(b64 + "=".repeat((4 - b64.length % 4) % 4));
-      const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
-      const obj = JSON.parse(new TextDecoder().decode(bytes));
-      return obj.displayName || obj.username || "";
-    } catch (e) { return ""; }
+      return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
+    } catch (e) { return null; }
+  }
+
+  // 从 TOKEN（JWT）里解出本人姓名：导出 Excel 的质检员列一律填这个，保证和密钥的人一致
+  function tokenOwner(token) {
+    const obj = parseJwtClaims(token);
+    return obj ? (obj.displayName || obj.username || "") : "";
   }
 
   // 从 TOKEN 解出本人 employeeNo（工号），台账按 qualityUser=工号 过滤
   function tokenEmployeeNo(token) {
-    try {
-      const part = String(token || "").split(".")[1] || "";
-      if (!part) return "";
-      const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
-      const bin = atob(b64 + "=".repeat((4 - b64.length % 4) % 4));
-      const obj = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
-      return obj.employeeNo || obj.username || "";
-    } catch (e) { return ""; }
+    const obj = parseJwtClaims(token);
+    return obj ? (obj.employeeNo || obj.username || "") : "";
   }
 
   // 质检状态（预览/统计用）：用台账文案（质检通过/质检不通过/通过含告警），认不出再用接口描述
@@ -295,10 +293,51 @@
     return (s === 1 || s === 4) ? "" : statusTextOf(x);
   }
 
+  // 从网络面板复制时可能带整行 authorization: Bearer xxx、引号、末尾逗号/换行；
+  // 优先直接抽取三段式 JWT；抽不到（可能是不透明令牌）再做前缀/符号清洗，绝不清空原值。
+  const JWT_RE = /eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/;
+  function sanitizeToken(raw) {
+    let t = String(raw == null ? "" : raw).trim();
+    if (!t) return "";
+    const m = t.match(JWT_RE);
+    if (m) return m[0];
+    return t
+      .replace(/^authorization\s*:\s*/i, "")
+      .replace(/^bearer\s+/i, "")
+      .replace(/^["'`]+|["'`,;\s]+$/g, "")
+      .trim();
+  }
+
+  // exp 判定：无 exp 字段时不武断判过期（hasExp=false），避免误杀非标准令牌
+  function tokenExpInfo(token) {
+    const o = parseJwtClaims(token);
+    if (!o) return { jwt: false, hasExp: false, expired: false, expAt: 0 };
+    if (!o.exp) return { jwt: true, hasExp: false, expired: false, expAt: 0 };
+    const expMs = Number(o.exp) * 1000;
+    return { jwt: true, hasExp: true, expired: expMs < Date.now() - 30000, expAt: expMs };
+  }
+
+  function tokenTail(token) {
+    const t = String(token || "");
+    return t.length > 10 ? t.slice(-6) : "";
+  }
+
+  // 401 时给出可操作的区分诊断，而不是一律“已过期”
+  function tokenAuthHint(token) {
+    const t = sanitizeToken(token);
+    if (!t) return "TOKEN 为空，请先点「获取」或粘贴 TOKEN";
+    const info = tokenExpInfo(t);
+    if (!info.jwt) {
+      return "TOKEN 格式不是常见的三段式 JWT：若你是从网络面板复制，请只复制请求头 authorization 里 Bearer 后面那串（eyJ 开头、两个点分三段），不要复制整行或 Cookie";
+    }
+    if (info.expired) {
+      return "TOKEN 已过期（到期时间 " + new Date(info.expAt).toLocaleString() + "），请重新登录 SACP 后点「获取」，或复制最新请求里的 Bearer 值";
+    }
+    return "TOKEN 被服务端拒绝：可能复制成了刷新令牌/其他环境的令牌、与当前登录账号不符，或扩展缓存了旧 TOKEN；请重新获取最新 TOKEN（尾号 " + tokenTail(t) + "）";
+  }
+
   function getToken() {
-    let t = ($("token").value || "").trim();
-    if (/^Bearer\s+/i.test(t)) t = t.replace(/^Bearer\s+/i, "").trim();
-    return t;
+    return sanitizeToken($("token").value);
   }
 
   // 账号收纳条：登录成功显示姓名/工号，TOKEN 默认折叠，只在展开时可见
@@ -320,9 +359,16 @@
     box.classList.toggle("on", !!t);
     if (nm) nm.textContent = !t ? "未获取登录态" : (name || "已保存 TOKEN");
     if (em) {
-      em.textContent = emp
-        ? ("工号 " + emp)
-        : (t ? "未能从 TOKEN 解析工号" : "点右侧「获取」，或展开手动粘贴");
+      const exp = t ? tokenExpInfo(t) : null;
+      if (exp && exp.expired) {
+        em.textContent = "TOKEN 已过期，请重新获取或粘贴";
+        em.style.color = "#d83931";
+      } else {
+        em.style.color = "";
+        em.textContent = emp
+          ? ("工号 " + emp)
+          : (t ? "未能从 TOKEN 解析工号" : "点右侧「获取」，或展开手动粘贴");
+      }
     }
     if (cp) cp.disabled = !t;
   }
@@ -339,7 +385,7 @@
       token, method: "POST",
       body: { ...BASE_BODY, pageSize: CFG.pageSize || DEFAULT_CONFIG.pageSize, qualityStatusList: statusList, pageNo: p }
     });
-    if (res.status === 401) throw new Error("401 TOKEN 过期，请点「自动获取 TOKEN」或重新粘贴 TOKEN");
+    if (res.status === 401) throw new Error("401：" + tokenAuthHint(token));
     if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
     if (!res.ok) throw new Error("HTTP " + res.status);
     const j = res.json || {};
@@ -353,7 +399,7 @@
   // 通用 SACP POST（池子查询 / 领取共用）
   async function sacpPost(token, url, body) {
     const res = await callApi({ url, token, method: "POST", body: body || {} });
-    if (res.status === 401) throw new Error("401 TOKEN 过期，请点「自动获取 TOKEN」或重新粘贴 TOKEN");
+    if (res.status === 401) throw new Error("401：" + tokenAuthHint(token));
     if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
     if (!res.ok) throw new Error("HTTP " + res.status);
     const j = res.json || {};
@@ -366,7 +412,7 @@
   // 通用 SACP GET（素材信息接口；info 只支持 GET，不带请求体）
   async function sacpGet(token, url) {
     const res = await callApi({ url, token, method: "GET" });
-    if (res.status === 401) throw new Error("401 TOKEN 过期，请点「自动获取 TOKEN」或重新粘贴 TOKEN");
+    if (res.status === 401) throw new Error("401：" + tokenAuthHint(token));
     if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
     if (!res.ok) throw new Error("HTTP " + res.status);
     const j = res.json || {};
@@ -685,10 +731,27 @@
         if (userClicked) { $("tokMsg").textContent = "自动获取失败：" + detail; setAcctOpen(true); }
         return false;
       }
-      $("token").value = r.token;
-      const nm = tokenOwner(r.token);
+      const nt = sanitizeToken(r.token);
+      if (!nt) {
+        if (userClicked) { $("tokMsg").textContent = "自动获取失败：返回内容里没有可用 TOKEN"; setAcctOpen(true); }
+        return false;
+      }
+      const cur = getToken();
+      const nInfo = tokenExpInfo(nt);
+      const cInfo = tokenExpInfo(cur);
+      // 壳扫描可能抓到过期/刷新令牌：静默启动时不用它覆盖仍有效的手动 TOKEN
+      if (nInfo.expired && cur && !cInfo.expired && nt !== cur) {
+        $("token").value = cur;
+        renderAcct();
+        $("tokMsg").textContent = "自动扫描到的 TOKEN 已过期，已保留当前 TOKEN（" + (tokenOwner(cur) || ("尾号 " + tokenTail(cur))) + "）；如需切换账号请手动粘贴";
+        return true;
+      }
+      $("token").value = nt;
+      const nm = tokenOwner(nt);
       const fromTxt = r.source === "已保存" ? "沿用已保存的" : `来自${r.source || "页面"}`;
-      $("tokMsg").textContent = `已自动${userClicked ? "获取" : "更新"} TOKEN（${nm || "已识别"}，${fromTxt}）✓`;
+      $("tokMsg").textContent = nInfo.expired
+        ? "获取到的 TOKEN 已过期，请重新登录 SACP 后再点「获取」，或手动粘贴最新值"
+        : `已自动${userClicked ? "获取" : "更新"} TOKEN（${nm || "已识别"}，${fromTxt}）✓`;
       renderAcct();
       renderPreview();
       return true;
@@ -717,8 +780,9 @@
     if (!t) { $("tokMsg").textContent = "TOKEN 为空"; return; }
     $("token").value = t;
     renderAcct();
+    const expired = tokenExpInfo(t).expired;
     extSend("sacp-save-token", { token: t }).then(() => {
-      $("tokMsg").textContent = "已保存 ✓";
+      $("tokMsg").textContent = expired ? "已保存，但这串 TOKEN 已过期，请求仍会 401，建议重新获取最新值" : "已保存 ✓";
       refreshClaimCounts(true);
     }).catch(e => { $("tokMsg").textContent = "保存失败：" + e.message; });
     renderPreview();
@@ -2548,62 +2612,6 @@
     const savedPanel = localStorage.getItem("sacp_active_panel");
     if (savedPanel === "panelClaim") switchPanel(savedPanel);
   } catch (e) {}
-
-  function makeBackgroundSnow() {
-    for (let i = 0; i < 36; i++) {
-      const flake = document.createElement("span");
-      flake.className = "snow-bg";
-      flake.textContent = "✻";
-      flake.style.left = Math.random() * 100 + "vw";
-      flake.style.fontSize = (10 + Math.random() * 7) + "px";
-      flake.style.animationDuration = (7 + Math.random() * 8) + "s";
-      flake.style.animationDelay = (-Math.random() * 10) + "s";
-      flake.style.setProperty("--sway", (Math.random() * 40 - 20) + "px");
-      document.body.appendChild(flake);
-    }
-  }
-  makeBackgroundSnow();
-
-  let lastSnowAt = 0, lastSnowX = 0, lastSnowY = 0;
-  const snowFollower = document.createElement("span");
-  snowFollower.className = "snow-follower";
-  snowFollower.textContent = "✻";
-  snowFollower.hidden = true;
-  document.body.appendChild(snowFollower);
-  let snowTargetX = 0, snowTargetY = 0, snowX = 0, snowY = 0, snowFirst = true;
-  function animateSnow() {
-    if (!snowFollower.hidden) {
-      snowX += (snowTargetX - snowX) * 0.25;
-      snowY += (snowTargetY - snowY) * 0.25;
-      snowFollower.style.transform = `translate(${snowX}px, ${snowY}px) translate(-50%, -50%)`;
-    }
-    requestAnimationFrame(animateSnow);
-  }
-  requestAnimationFrame(animateSnow);
-  document.addEventListener("mousemove", (ev) => {
-    snowTargetX = ev.clientX; snowTargetY = ev.clientY;
-    if (snowFirst) { snowX = ev.clientX; snowY = ev.clientY; snowFirst = false; }
-    snowFollower.hidden = false;
-    const now = Date.now();
-    const moved = Math.hypot(ev.clientX - lastSnowX, ev.clientY - lastSnowY);
-    if (now - lastSnowAt < 50 || moved < 10) return;
-    lastSnowAt = now; lastSnowX = ev.clientX; lastSnowY = ev.clientY;
-    const old = document.querySelectorAll(".snow-trail");
-    if (old.length > 50) old[0].remove();
-    const dropTrailFlake = (x, y, size) => {
-      const flake = document.createElement("span");
-      flake.className = "snow-trail";
-      flake.textContent = "✻";
-      flake.style.left = x + "px";
-      flake.style.top = y + "px";
-      flake.style.fontSize = size + "px";
-      flake.style.setProperty("--drift", (Math.random() * 16 - 8) + "px");
-      document.body.appendChild(flake);
-      setTimeout(() => flake.remove(), 1100);
-    };
-    dropTrailFlake(ev.clientX, ev.clientY, 11 + Math.random() * 6);
-    dropTrailFlake(ev.clientX + Math.random() * 12 - 6, ev.clientY + Math.random() * 10 - 4, 8 + Math.random() * 4);
-  });
 
   // ---------- 启动：加载配置 → 回填 TOKEN、默认今天、列勾选 ----------
   (async () => {
