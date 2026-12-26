@@ -60,13 +60,17 @@
     "qualityUserName": 10,
     "qualityStatusDesc": 9
   },
-  "latestVersion": "3.0.14-beta.4先行版",
+  "latestVersion": "3.0.14-beta.5先行版",
   "channel": "beta",
   "betaGate": true,
   "betaAllowEmployeeNos": ["wx252278"],
   "betaAllowNames": ["吴天宇"],
-  "notice": "【先行版 3.0.14-beta.4】同步修复手动领取误报失败、反复重试导致超领：成功数以服务器确认批次为准；超时/网络/5xx 等结果未知时立即停止并提示核对、按钮变为“我已核对，解锁领取”；新增防连点。自动循环与水位守护遇到结果未知错误同样中止、不自动重试。账号卡片、下拉收纳等先行功能保留。Ctrl+F5 强刷。",
+  "notice": "【先行版 3.0.14-beta.5】按使用反馈调整手动领取：①不再因达到“目标水位”拦截手动领取，也不再弹“请调高目标水位”；只有你手动填了正数硬上限时才会裁剪/拦截，默认 0 不限制、且不再为查水位强制请求账号合计。②领取范围拆成三个选项：待质检(0)、待复检(4/5)、全部(0/4/5)，旧的“全部可领(045)”配置和挂机任务自动兼容。beta.4 的误报失败/重复领取熔断修复保留。Ctrl+F5 强刷。",
   "changelog": [
+    {
+      "version": "3.0.14-beta.5先行版",
+      "text": "手动领取体验调整（仅先行版验证，正式暂不同步）：①移除手动领取的目标水位 high 阻断与“请调高目标水位”提示，claimLimits 的 high 仅继续用于自动补领/水位守护；默认 cap=0 时手动流程不再调用 queryMyTotalPair 强查账号合计，避免余量接口异常或台账延迟挡住领取；仅当用户显式设置 cap>0 硬上限时才查询合计、按剩余空间裁剪并在触顶时拦截，查询失败为保证硬顶不被突破而中止并提示可把硬顶改 0。②领取范围由两项改为三项：待质检 value=0（qualityStatusList=[0]）、待复检 value=45（[4,5]）、全部 value=all（[0,4,5]）；新增 normalizeClaimScope 归一化，claimScopeVal/claimScopeName/claimListBody 与挂机窗 cfg.scope 回填统一兼容旧值 045 及 4。手动成功提示在无 mineTotal 时不显示领后合计。beta.4 的服务端确认数口径、claimUnknown 熔断解锁、CLAIM_MANUAL_BUSY 防重入均保留，缓存号 320。"
+    },
     {
       "version": "3.0.14-beta.4先行版",
       "text": "同步正式线手动领取防误判/防重复超领修复：①手动循环成功数以 submitClaim 服务端 code=0 确认数（res.done）为准，不再被延迟库存差钳为 0 而误报“未领取/失败”；②submitClaim 区分鉴权/4xx 与结果未知错误（网络、扩展通道超时、5xx、未识别业务错误），后者带 claimUnknown，手动流程立即停止且不自动重试，主按钮转为“我已核对，解锁领取”，核对台账后手动解锁；③CLAIM_MANUAL_BUSY 防重入；④got=0 但有确认批次时提示以台账为准。自动领取/守护路径复用同一错误分类，结果未知时按致命错误结束本轮，不盲目续领。beta 账号 TOKEN 卡片、下拉收纳、工号门禁等保持不变，缓存号 319。"
