@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.14-beta.6先行版";
+  const VERSION = "3.0.14-beta.7先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1911,8 +1911,16 @@
     const capEl = $("guardCap");
     const capRaw = capEl ? parseInt(capEl.value, 10) : NaN;
     let cap = Number.isFinite(capRaw) && capRaw > 0 ? capRaw : 0; // 0/留空 = 不设硬上限
-    if (cap > 0 && cap < high) cap = high; // 封顶时兜底，避免可领空间为负
+    if (cap > 0 && cap < high) cap = high; // 自动/守护封顶时兜底，避免可领空间为负
     return { high, cap };
+  }
+  // 手动「直接领取」专用：只认用户在「硬上限」里显式填写的正数。
+  // 不读目标水位 high，也不做 cap=max(cap,high) 兜底，因此下方“补到目标总量/目标水位”
+  // 填多少都不会拦截上方手动领取；cap=0/留空/非法一律不限制、不查账号合计。
+  function readManualCap() {
+    const el = $("guardCap");
+    const v = el ? parseInt(el.value, 10) : NaN;
+    return Number.isFinite(v) && v > 0 ? v : 0;
   }
   // 本人行车 + 泊车「质检中」合计
   async function queryMyTotalPair(token) {
@@ -2095,7 +2103,7 @@
     const n = parseInt($("claimCount").value, 10);
     if (!(n > 0)) { claimSetMsg("领取数量必须是正整数", "err"); return; }
     const type = CLAIM_TYPE, info = CLAIM_TYPES[type], scope = claimScopeVal();
-    const { cap } = claimLimits(); // 手动领取不再使用 high 目标水位拦截；仅保留用户显式设置的正数硬上限
+    const cap = readManualCap(); // 手动与下方“补到目标总量/目标水位”完全无关，仅受显式正数硬上限约束
     resetClaimConfirm();
     $("claimBtn").disabled = true;
     claimSetMsg("正在核对" + info.name + "库存…");
@@ -2114,7 +2122,7 @@
         mineTotal = mine.total;
         room = Math.floor(cap - mine.total);
         if (room < 1) {
-          claimSetMsg(`账号合计 ${mine.total} 条已达硬上限 ${cap}，不能再领；如需放开可把硬上限改为 0。`, "err");
+          claimSetMsg(`账号合计 ${mine.total} 条已达你设置的硬上限 ${cap}，未提交。该限制只来自「硬上限」，与下方“补到目标总量/目标水位”无关；不需要封顶可把硬上限改为 0 后直接领取。`, "err");
           return;
         }
       }
