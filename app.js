@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.13.1紧急停用版";
+  const VERSION = "3.0.13.2紧急修复版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -811,6 +811,9 @@
   // 恢复时改 false 并重新发版；已打开的旧挂机窗需手动关闭，旧页面不会被远程终止。
   const AUTO_CLAIM_DISABLED = true;
   const AUTO_DISABLE_MSG = "自动领取、水位守护和后台挂机因问题临时停用，手动「直接领取」仍可使用；恢复时间另行通知。";
+  // 手动领取防重入；提交结果未知（超时/网络/5xx 等）时熔断，需人工核对台账后解锁，避免盲目重复领取
+  let CLAIM_MANUAL_BUSY = false;
+  let CLAIM_NEED_RECONCILE = false;
   const CLAIM_AUTO_KEY = "sacp_claim_auto";
 
   // ---------- 后台挂机：勾选后由扩展另开一个后台标签跑领取循环，关闭弹窗不中断 ----------
@@ -1008,16 +1011,27 @@
         await sacpPost(token, url, { dataType: 2, datasetIds: chunk });
       } catch (e) {
         const msg = e && e.message ? e.message : String(e);
-        // 鉴权失效 / HTTP 状态 / 网络异常，或未识别的报错：按致命错误向上中断
-        if (/^(401|403|HTTP \d)/.test(msg) || !isRejectableClaim(msg)) {
-          throw new Error(`第 ${batches + 1} 批失败（此前已提交 ${done} 条）：${msg}`);
+        // 明确“单条状态不可领”的业务拒绝（且不是鉴权/HTTP 错误）：整批丢弃、拉黑坏 id、刷新候选后重试
+        if (!/^(401|403|HTTP \d)/.test(msg) && isRejectableClaim(msg)) {
+          const m = String(msg).match(/(\d{10,})/);
+          if (m) CLAIM_SKIP_IDS.add(m[1]);
+          chunk.forEach(id => rejected.push(String(id)));
+          lastMsg = msg;
+          continue;
         }
-        // 业务拒绝：整批丢弃，解析出的被拒 id 记入黑名单，交由上层刷新候选后重试
-        const m = String(msg).match(/(\d{10,})/);
-        if (m) CLAIM_SKIP_IDS.add(m[1]);
-        chunk.forEach(id => rejected.push(String(id)));
-        lastMsg = msg;
-        continue;
+        // 其余错误向上中断。401/403/4xx 多为请求被拒（通常未进入领取）；网络/超时/5xx/未识别业务错误
+        // 无法证明服务端没处理，标记 claimUnknown=true，上层必须停止且不得自动/引导重试。
+        const authOrClientHttp = /^(401|403)\b/.test(msg) || /^HTTP 4\d\d\b/.test(msg);
+        const err = new Error(
+          (authOrClientHttp
+            ? `第 ${batches + 1} 批失败（本批 ${chunk.length} 条、此前已确认 ${done} 条）：${msg}`
+            : `第 ${batches + 1} 批提交后未收到明确成功响应（本批 ${chunk.length} 条、此前已确认 ${done} 条），可能已领取：${msg}`)
+        );
+        err.claimUnknown = !authOrClientHttp;
+        err.batchNo = batches + 1;
+        err.confirmedDone = done;
+        err.batchSize = chunk.length;
+        throw err;
       }
       done += chunk.length;
       batches++;
@@ -1149,6 +1163,8 @@
     const info = CLAIM_TYPES[p.type];
     const token = getToken();
     if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); resetClaimConfirm(); return; }
+    if (CLAIM_MANUAL_BUSY) return; // 防连点/多入口并发重复提交
+    CLAIM_MANUAL_BUSY = true;
     $("claimConfirmBtn").disabled = true;
     $("claimBtn").disabled = true;
     $("claimRefresh").disabled = true;
@@ -1180,12 +1196,13 @@
         passed += res.done;
         r.items.forEach(x => { if (x.name) names.push(x.name); });
         try { after = await queryClaimTotal(token, p.type, p.scope); } catch (e) { after = null; }
-        let delta = res.done;
         if (after != null) {
-          delta = Math.max(0, Math.min(res.done, total - after));
           CLAIM_COUNTS[p.type] = after;
           renderClaimCounts();
         }
+        // 以服务端 code=0 确认的提交数为准；库存扣减/列表状态可能延迟，
+        // 不能用“前后库存差”把已确认领取数钳成 0，进而误报失败、诱导重复领取。
+        const delta = res.done;
         if (delta <= 0) break;
         got += delta;
         if (got >= targetCount) break;
@@ -1198,7 +1215,13 @@
         $("claimCopyNames").textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
         $("claimCopyMsg").textContent = "";
       }
-      if (got <= 0) throw new Error(`未领取到${info.name}数据，已取消（未提交成功）`);
+      if (got <= 0) {
+        const e0 = new Error(passed > 0
+          ? `已有 ${passed} 条收到成功响应，但库存/台账统计延迟，请以 SACP 台账或领取记录为准，勿立即重复领取`
+          : `本轮候选未被确认领取（可能状态已变化或库存统计延迟）；若台账显示已到账，请勿重复领取`);
+        e0.claimUnknown = passed > 0;
+        throw e0;
+      }
       try {
         const other = p.type === "driving" ? "parking" : "driving";
         CLAIM_COUNTS[other] = await queryClaimTotal(token, other, p.scope);
@@ -1210,12 +1233,21 @@
       claimSetMsg(`已领取 ${got} 条${info.name}✓` + (after != null ? `，${info.name}剩余 ${after} 条` : "") + (passed > got ? `（已提交 ${passed} 条）` : "") + clampTip + mineTip, "ok");
       resetClaimConfirm();
     } catch (e) {
-      claimSetMsg("领取失败：" + (e && e.message ? e.message : e), "err");
+      if (e && e.claimUnknown) {
+        // 结果未知：熔断并把主按钮变成“核对后解锁”，避免用户以为失败而反复输入数量重领
+        CLAIM_NEED_RECONCILE = true;
+        claimSetMsg("⚠ " + (e.message || "提交结果未知") + "。已停止继续提交且不会自动重试；请先到 SACP 核对实际到账数量，确认后点本按钮解锁，不要直接重复领取。", "err");
+        $("claimBtn").textContent = "我已核对，解锁领取";
+      } else {
+        claimSetMsg("领取失败：" + (e && e.message ? e.message : e), "err");
+      }
       resetClaimConfirm();
     } finally {
+      CLAIM_MANUAL_BUSY = false;
       $("claimConfirmBtn").disabled = false;
-      $("claimBtn").disabled = false;
       $("claimRefresh").disabled = false;
+      $("claimBtn").disabled = false;
+      if (!CLAIM_NEED_RECONCILE) $("claimBtn").textContent = "直接领取";
     }
   }
 
@@ -1765,6 +1797,17 @@
   }
 
   $("claimBtn").addEventListener("click", async () => {
+    // 结果未知熔断后的第一次点击只负责解锁，不发起领取
+    if (CLAIM_NEED_RECONCILE) {
+      CLAIM_NEED_RECONCILE = false;
+      CLAIM_MANUAL_BUSY = false;
+      const unlockBtn = $("claimBtn");
+      unlockBtn.textContent = "直接领取";
+      unlockBtn.disabled = false;
+      claimSetMsg("已解锁，请在核对台账确认到账情况后再发起领取。", "");
+      return;
+    }
+    if (CLAIM_MANUAL_BUSY) return;
     const token = getToken();
     if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
     const n = parseInt($("claimCount").value, 10);
