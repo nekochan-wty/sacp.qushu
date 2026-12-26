@@ -3,43 +3,27 @@
 <head>
 <meta charset="utf-8">
 <title>SACP 质检取数</title>
-<link rel="icon" href='data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 28"><path d="M12 1l3 5H9z" fill="%23fde047"/><path d="M12 4L4 14h16z" fill="%23166534"/><path d="M12 9L2 20h20z" fill="%2315803d"/><rect x="10" y="20" width="4" height="5" fill="%2378350f"/><circle cx="8" cy="13" r="1.3" fill="%23ef4444"/><circle cx="15" cy="16" r="1.3" fill="%23fff7ed"/></svg>'>
+<link rel="icon" href='data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="%232563eb"/><path d="M7 8h10M7 12h10M7 16h6" stroke="white" stroke-width="2" stroke-linecap="round"/></svg>'>
 <style>
-  body { max-width: 560px; margin: 0 auto; padding: 18px 20px 28px; font: 13px/1.5 "Microsoft YaHei", system-ui, sans-serif; color: #1f2329; background: linear-gradient(180deg, #fffaf5 0%, #f6f7f2 100%); }
-  body::before, body::after { content: ""; position: fixed; inset: -15% 0; pointer-events: none; z-index: 0; opacity: .28; }
-  body::before { background-image: radial-gradient(#ffffff 1.3px, transparent 1.3px); background-size: 88px 88px; animation: snowfall 13s linear infinite; }
-  body::after { background-image: radial-gradient(#ffffff 1px, transparent 1px); background-size: 58px 58px; background-position: 20px 28px; animation: snowfall 19s linear infinite reverse; }
-  @keyframes snowfall { from { transform: translateY(-8%); } to { transform: translateY(8%); } }
+  body { max-width: 560px; margin: 0 auto; padding: 18px 20px 28px; font: 13px/1.5 "Microsoft YaHei", system-ui, sans-serif; color: #1f2329; background: linear-gradient(180deg, #f4f6fb 0%, #edf1f7 100%); }
   body > * { position: relative; z-index: 1; }
   h1 { font-size: 15px; margin: 0; color: #fff; letter-spacing: .3px; }
-  .hdr { position: relative; display: flex; align-items: flex-start; justify-content: space-between; margin: 0 0 10px; gap: 8px; background: linear-gradient(135deg, #174d36 0%, #2f7d52 100%); color: #fff; border-radius: 14px; padding: 14px 14px 12px; box-shadow: 0 6px 18px rgba(23,77,54,.22); overflow: hidden; }
+  .hdr { position: relative; display: flex; align-items: flex-start; justify-content: space-between; margin: 0 0 10px; gap: 8px; background: linear-gradient(135deg, #16306b 0%, #2b5cb8 100%); color: #fff; border-radius: 14px; padding: 14px 14px 12px; box-shadow: 0 6px 18px rgba(22,48,107,.22); overflow: hidden; }
   .hdr-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
-  .tree-svg { width: 22px; height: 26px; flex-shrink: 0; filter: drop-shadow(0 1px 2px rgba(0,0,0,.28)); }
   .hdr-right { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; }
-  .gift-svg { width: 13px; height: 13px; vertical-align: -2px; }
-  .bell-svg { width: 12px; height: 12px; vertical-align: -1px; margin-right: 2px; }
-  .light-strip { position: absolute; left: 16px; right: 16px; top: 5px; display: flex; justify-content: space-between; pointer-events: none; }
-  .light-strip i { width: 5px; height: 5px; border-radius: 50%; animation: lightBlink 1.7s ease-in-out infinite; }
-  .light-strip i:nth-child(4n+1) { background: #fde047; box-shadow: 0 0 6px #fde047; }
-  .light-strip i:nth-child(4n+2) { background: #f87171; box-shadow: 0 0 6px #f87171; animation-delay: .35s; }
-  .light-strip i:nth-child(4n+3) { background: #86efac; box-shadow: 0 0 6px #86efac; animation-delay: .7s; }
-  .light-strip i:nth-child(4n) { background: #fff; box-shadow: 0 0 6px #fff; animation-delay: 1.05s; }
-  @keyframes lightBlink { 0%,100% { opacity: .45; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.15); } }
-  #verTag { color: #fff1f2; }
-  #weatherTip { font-size: 11px; color: #fff1f2; white-space: nowrap; }
+  #verTag { color: #dbeafe; }
   #logBtn { background: transparent; color: #fff; font-size: 12px; padding: 0 2px; }
   #logBtn:hover { text-decoration: underline; filter: none; }
   #noticeModal { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 9999; }
   #noticeModal[hidden] { display: none; }
   .notice-box { width: 86%; max-width: 420px; background: #fff; border-radius: 12px; padding: 16px 18px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.2); }
-  .notice-box h2 { font-size: 14px; margin: 0 0 8px; color: #177245; }
-  .notice-tree { width: 16px; height: 18px; vertical-align: -3px; margin-right: 4px; }
+  .notice-box h2 { font-size: 14px; margin: 0 0 8px; color: #1d4ed8; }
   #noticeModalBody { font-size: 13px; line-height: 1.7; color: #1f2329; white-space: pre-line; max-height: 50vh; overflow: auto; }
   .notice-foot { margin-top: 14px; text-align: right; }
   label { display: block; font-size: 12px; color: #555; margin: 6px 0 3px; }
   textarea { width: 100%; box-sizing: border-box; resize: vertical; font: 11px/1.4 Consolas, monospace; padding: 5px 6px; border: 1px solid #d0d3d6; border-radius: 6px; background: rgba(255,255,255,.9); }
   select, input[type=date], input[type=number] { padding: 4px 6px; border: 1px solid #d0d3d6; border-radius: 6px; font-size: 13px; background: rgba(255,255,255,.9); }
-  textarea:focus, select:focus, input:focus { outline: 2px solid rgba(23,114,69,.18); border-color: #177245; }
+  textarea:focus, select:focus, input:focus { outline: 2px solid rgba(29,78,216,.18); border-color: #1d4ed8; }
   button { border: 0; border-radius: 6px; padding: 6px 12px; font-size: 13px; cursor: pointer; background: #e8eaed; color: #1f2329; }
   button:hover { filter: brightness(0.96); }
   button:disabled { opacity: .5; cursor: not-allowed; }
@@ -79,10 +63,10 @@
   body.claim-run #claimAutoBox.claim-auto-panel { margin-top: 0; padding-top: 0; border-top: none; }
   /* ===== 更多功能：按钮级入口 + 二级功能区 ===== */
   .more-menu { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
-  .more-entry { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; padding: 12px 14px; border: 1px solid #d9e7dd; border-radius: 12px; background: rgba(255,255,255,.9); text-align: left; cursor: pointer; }
-  .more-entry b { font-size: 14px; color: #177245; }
+  .more-entry { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; padding: 12px 14px; border: 1px solid #d6deea; border-radius: 12px; background: rgba(255,255,255,.9); text-align: left; cursor: pointer; }
+  .more-entry b { font-size: 14px; color: #1d4ed8; }
   .more-entry span { font-size: 12px; color: #8a8f99; line-height: 1.5; }
-  .more-entry:hover { border-color: #177245; background: #f0f8f2; }
+  .more-entry:hover { border-color: #1d4ed8; background: #eff6ff; }
   .more-back { padding: 4px 10px; font-size: 12px; margin-bottom: 8px; }
   #moreGuard #claimGuardBox { margin-top: 0; }
   body.claim-run #claimRunStat { display: block; }
@@ -90,23 +74,23 @@
   body.claim-run #moreMenu,
   body.claim-run #moreProbe,
   body.claim-run .guard-bg-label { display: none !important; }
-  button.primary { background: linear-gradient(135deg, #c62828, #a51f18); color: #fff; box-shadow: 0 3px 10px rgba(198,40,40,.25); }
+  button.primary { background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #fff; box-shadow: 0 3px 10px rgba(37,99,235,.25); }
   .row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
   .hint { color: #8a8f99; font-size: 12px; }
   #msg { margin-top: 8px; font-size: 12px; white-space: pre-line; }
   #msg.err { color: #d83931; }
   #msg.ok { color: #178a3e; }
   hr { border: 0; border-top: 1px solid #e5e6eb; margin: 10px 0; }
-  .sec { font-size: 12px; color: #177245; font-weight: 600; margin: 4px 0 2px; }
+  .sec { font-size: 12px; color: #1d4ed8; font-weight: 600; margin: 4px 0 2px; }
   table.st { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 12px; }
   table.st td, table.st th { border: 1px solid #e5e6eb; padding: 2px 6px; text-align: left; }
   table.st th { background: #f5f6f7; font-weight: 600; }
   .opts label { display: flex; align-items: center; gap: 6px; margin: 4px 0; font-size: 13px; color: #1f2329; cursor: pointer; }
   .opts input { margin: 0; }
-  input[type=checkbox], input[type=radio] { accent-color: #b91c1c; }
+  input[type=checkbox], input[type=radio] { accent-color: #2563eb; }
   #statusFilter { display: flex; flex-wrap: wrap; gap: 2px 14px; }
   #cols { display: flex; flex-wrap: wrap; gap: 2px 12px; }
-  #preview { margin-top: 8px; padding: 6px 8px; background: rgba(255,255,255,.72); border: 1px solid #e3efe8; border-radius: 8px; font-size: 12px; white-space: pre-line; }
+  #preview { margin-top: 8px; padding: 6px 8px; background: rgba(255,255,255,.72); border: 1px solid #dbe3ef; border-radius: 8px; font-size: 12px; white-space: pre-line; }
   #preview b { font-size: 13px; }
   #ledgerDate { width: 140px; }
   .pad { margin-top: 4px; }
@@ -117,20 +101,15 @@
   .claim-type { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 8px; border: 1px solid #d0d3d6; border-radius: 10px; background: rgba(255,255,255,.86); text-align: left; }
   .claim-type b { font-size: 13px; color: #1f2329; }
   .claim-type span { font-size: 11px; color: #8a8f99; }
-  .claim-type em { font-style: normal; font-size: 12px; font-weight: 600; color: #177245; }
-  .claim-type.active { border-color: #177245; background: #f0f8f2; box-shadow: inset 0 0 0 1px #177245; }
+  .claim-type em { font-style: normal; font-size: 12px; font-weight: 600; color: #1d4ed8; }
+  .claim-type.active { border-color: #1d4ed8; background: #eff6ff; box-shadow: inset 0 0 0 1px #1d4ed8; }
   .claim-presets { display: flex; gap: 6px; flex-wrap: wrap; }
   .claim-preset { padding: 4px 9px; font-size: 12px; background: #e8eaed; color: #1f2329; }
-  .claim-preset.active { background: #177245; color: #fff; }
+  .claim-preset.active { background: #1d4ed8; color: #fff; }
   .tabs { display: flex; gap: 8px; margin: 2px 0 10px; }
-  .tab { flex: 1; padding: 7px 10px; border: 1px solid #d9e7dd; background: rgba(255,255,255,.82); color: #1f2329; font-weight: 600; text-align: center; border-radius: 10px; }
-  .tab.active { background: linear-gradient(135deg, #b91c1c, #7f1d1d); color: #fff; border-color: #b91c1c; }
+  .tab { flex: 1; padding: 7px 10px; border: 1px solid #d6deea; background: rgba(255,255,255,.82); color: #1f2329; font-weight: 600; text-align: center; border-radius: 10px; }
+  .tab.active { background: linear-gradient(135deg, #2563eb, #1e40af); color: #fff; border-color: #1d4ed8; }
   .panel[hidden] { display: none; }
-  .snow-follower { position: fixed; left: 0; top: 0; pointer-events: none; z-index: 9998; font-size: 16px; color: #ffffff; text-shadow: 0 0 6px #fff, 0 1px 2px rgba(191,219,254,.55); opacity: .95; }
-  .snow-bg { position: fixed; top: -16px; pointer-events: none; z-index: 0; color: #dbeafe; text-shadow: 0 0 5px #fff, 0 0 2px #fff; animation: snowBg linear infinite; }
-  @keyframes snowBg { 0% { transform: translate3d(0, -20px, 0) rotate(0deg); opacity: 0; } 10% { opacity: .9; } 90% { opacity: .85; } 100% { transform: translate3d(var(--sway, 12px), 110vh, 0) rotate(180deg); opacity: 0; } }
-  .snow-trail { position: fixed; pointer-events: none; z-index: 9998; font-size: 13px; color: #bfdbfe; text-shadow: 0 0 5px #fff, 0 0 2px #fff; animation: snowTrail 1.1s ease-out forwards; }
-  @keyframes snowTrail { from { opacity: .95; transform: translate(-50%, -50%) translateX(0) scale(.85) rotate(0deg); } to { opacity: 0; transform: translate(-50%, 20px) translateX(var(--drift, 0px)) scale(.55) rotate(24deg); } }
   /* QQ 弹弹：弹性过渡 + 悬浮轻微上浮，点击回弹 */
   .tab, .claim-type, .claim-preset, button, .notice-box {
     transition: transform .32s cubic-bezier(.34,1.56,.64,1), background .2s ease, border-color .2s ease, box-shadow .2s ease, filter .2s ease, color .2s ease;
@@ -145,22 +124,11 @@
 </head>
 <body>
   <div class="hdr">
-    <div class="light-strip" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div class="hdr-left">
-      <svg class="tree-svg" viewBox="0 0 24 28" aria-hidden="true">
-        <path d="M12 0.5l2.2 4H9.8L12 0.5z" fill="#fde047"/>
-        <path d="M12 3.5L4.5 13h15L12 3.5z" fill="#166534"/>
-        <path d="M12 8.5L2 19.5h20L12 8.5z" fill="#15803d"/>
-        <rect x="10" y="20" width="4" height="5" fill="#78350f"/>
-        <circle cx="8" cy="12.5" r="1.2" fill="#ef4444"/>
-        <circle cx="15" cy="15.5" r="1.2" fill="#fff7ed"/>
-        <circle cx="12" cy="17.5" r="1.1" fill="#fde047"/>
-      </svg>
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.13.2 紧急修复版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.13.3 修复版</span></h1>
     </div>
     <div class="hdr-right">
-      <span id="weatherTip"><svg class="gift-svg" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="14" height="9" rx="1.5" fill="#c62828"/><rect x="1" y="5" width="16" height="3" rx="1" fill="#b91c1c"/><rect x="8" y="5" width="2" height="11" fill="#fde047"/><path d="M9 5C7.5 2.8 5.2 2.6 5.2 4.4 5.2 5.6 7.2 5.8 9 5zM9 5c1.5-2.2 3.8-2.4 3.8-.6C12.8 5.6 10.8 5.8 9 5z" fill="#fde047"/></svg> 天气寒冷，各位请注意保暖！</span>
-      <button id="logBtn" type="button" title="查看更新日志"><svg class="bell-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a4 4 0 0 0-4 4c0 3-1.2 4.2-1.8 5.5h11.6C13.2 9.7 12 8.5 12 5.5a4 4 0 0 0-4-4z" fill="#fde047"/><circle cx="8" cy="13.5" r="1.4" fill="#fde047"/><path d="M6.2 14.2c.4.7 1 1.1 1.8 1.1s1.4-.4 1.8-1.1" fill="#b45309"/></svg>更新日志</button>
+      <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
     </div>
   </div>
   <div id="cloudNote" class="hint" style="margin:0 0 4px;"></div>
@@ -172,7 +140,7 @@
   <div id="claimRunStat" class="start">正在启动运行…</div>
   <div id="noticeModal" hidden>
     <div class="notice-box">
-      <h2><svg class="notice-tree" viewBox="0 0 24 28" aria-hidden="true"><path d="M12 1l3 5H9z" fill="#fde047"/><path d="M12 4L4 14h16z" fill="#166534"/><path d="M12 9L2 20h20z" fill="#15803d"/><rect x="10" y="20" width="4" height="5" fill="#78350f"/></svg>更新日志</h2>
+      <h2>更新日志</h2>
       <div id="noticeModalBody"></div>
       <div class="notice-foot"><button id="noticeAck" class="primary" type="button">我已知晓</button></div>
     </div>
@@ -372,7 +340,7 @@
   <script>
   // 脚本缓存版本号跟随页面版本：3.0.5 → v=305，3.0.6 → v=306；首次下载后第二次本地命中，改脚本发版时同步 bump
   (function () {
-    var v = "318";
+    var v = "322";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
