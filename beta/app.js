@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.14-beta.4先行版";
+  const VERSION = "3.0.14-beta.5先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1115,11 +1115,22 @@
     // 运行结束恢复时，按当前口径重新禁用另一组输入
     if (!disabled && typeof syncAutoGoalUI === "function") syncAutoGoalUI();
   }
+  // 领取范围：0=待质检；45=待复检（4/5）；all=全部（0/4/5）。兼容旧值 045。
+  function normalizeClaimScope(s) {
+    if (s === "4" || s === "45") return "45";
+    if (s === "all" || s === "045" || s === "0,4,5") return "all";
+    return "0";
+  }
   function claimScopeVal() {
     const r = document.querySelector('#claimScopeBox input[name="claimScope"]:checked');
-    return r ? r.value : "0";
+    return normalizeClaimScope(r ? r.value : "0");
   }
-  function claimScopeName(scope) { return scope === "045" ? "全部可领（0/4/5）" : "待质检（0）"; }
+  function claimScopeName(scope) {
+    const s = normalizeClaimScope(scope);
+    if (s === "45") return "待复检（4/5）";
+    if (s === "all") return "全部可领（0/4/5）";
+    return "待质检（0）";
+  }
   function claimListUrl() {
     const apis = CFG.claimListApis || DEFAULT_CONFIG.claimListApis;
     return apis.preprocess || DEFAULT_CONFIG.claimListApis.preprocess;
@@ -1130,7 +1141,12 @@
       name: null,
       datasetTypeCode: info.code,
       statusList: [8],
-      qualityStatusList: scope === "045" ? [0, 4, 5] : [0],
+      qualityStatusList: (function () {
+        const s = normalizeClaimScope(scope);
+        if (s === "45") return [4, 5];
+        if (s === "all") return [0, 4, 5];
+        return [0];
+      })(),
       pageNo,
       pageSize
     };
@@ -2015,27 +2031,28 @@
     const n = parseInt($("claimCount").value, 10);
     if (!(n > 0)) { claimSetMsg("领取数量必须是正整数", "err"); return; }
     const type = CLAIM_TYPE, info = CLAIM_TYPES[type], scope = claimScopeVal();
-    const { high, cap } = claimLimits();
+    const { cap } = claimLimits(); // 手动领取不再使用 high 目标水位拦截；仅保留用户显式设置的正数硬上限
     resetClaimConfirm();
     $("claimBtn").disabled = true;
-    claimSetMsg("正在核对账号质检中余量与" + info.name + "库存…");
+    claimSetMsg("正在核对" + info.name + "库存…");
     try {
-      let mine;
-      try {
-        mine = await queryMyTotalPair(token);
-      } catch (e) {
-        // 查不到本人余量就无法保证不超上限：安全优先，阻断本次提交
-        claimSetMsg("领取中止：无法获取账号质检中合计（" + (e && e.message ? e.message : e) + "），为避免超领未提交，请重试。", "err");
-        return;
-      }
-      if (mine.total >= high) {
-        claimSetMsg(`当前行车${mine.driving}/泊车${mine.parking}，合计 ${mine.total} 条已达目标水位 ${high}，手动领取被拦截；如确需继续领取，请在下方调高「目标水位」后再试（硬上限已默认不限制）。`, "err");
-        return;
-      }
-      const room = cap > 0 ? Math.floor(cap - mine.total) : Infinity;
-      if (cap > 0 && room < 1) {
-        claimSetMsg(`账号合计 ${mine.total} 条已达硬上限 ${cap}，不能再领；如需放开可把硬上限改为 0。`, "err");
-        return;
+      let mineTotal = null;
+      let room = Infinity;
+      if (cap > 0) {
+        // 只有设置了正数硬上限，才需要查账号合计来裁剪；查询失败时为保证硬顶不被突破而中止
+        let mine;
+        try {
+          mine = await queryMyTotalPair(token);
+        } catch (e) {
+          claimSetMsg("领取中止：你设置了硬上限 " + cap + "，但无法获取账号质检中合计（" + (e && e.message ? e.message : e) + "）；如不需要硬上限，可把它改为 0 后直接领取。", "err");
+          return;
+        }
+        mineTotal = mine.total;
+        room = Math.floor(cap - mine.total);
+        if (room < 1) {
+          claimSetMsg(`账号合计 ${mine.total} 条已达硬上限 ${cap}，不能再领；如需放开可把硬上限改为 0。`, "err");
+          return;
+        }
       }
       const total = await queryClaimTotal(token, type, scope);
       CLAIM_COUNTS[type] = total;
@@ -2046,7 +2063,7 @@
       if (effectiveCount < 1) { claimSetMsg("当前可领取数量为 0（库存不足或触发硬上限），未提交。", "err"); return; }
       CLAIM_PENDING = {
         type, scope, count: effectiveCount, requested: n, available: total,
-        mineTotal: mine.total, cap
+        mineTotal, cap
       };
       await executeClaim(CLAIM_PENDING);
     } catch (e) {
@@ -2248,7 +2265,8 @@
     }
     try {
       if (cfg.scope) {
-        const rb = document.querySelector(`#claimScopeBox input[name="claimScope"][value="${cfg.scope}"]`);
+        const sc = normalizeClaimScope(cfg.scope); // 兼容旧挂机任务配置里的 045
+        const rb = document.querySelector(`#claimScopeBox input[name="claimScope"][value="${sc}"]`);
         if (rb) { rb.checked = true; rb.dispatchEvent(new Event("change")); }
       }
       if (cfg.type) {
