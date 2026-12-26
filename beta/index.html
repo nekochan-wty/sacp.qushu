@@ -153,7 +153,7 @@
 <body>
   <div class="hdr">
     <div class="hdr-left">
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.14-beta.6 先行版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.14-beta.7 先行版</span></h1>
     </div>
     <div class="hdr-right">
       <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
@@ -361,7 +361,7 @@
         <label style="white-space:nowrap;font-size:13px">检查间隔 <input id="guardInterval" type="number" min="10" step="10" value="60" style="width:64px"> 秒</label>
         <label style="white-space:nowrap;font-size:13px">硬上限 <input id="guardCap" type="number" min="0" step="1" value="0" style="width:72px"> 条（0=不限）</label>
       </div>
-      <div class="hint" style="margin:4px 0 2px">行车与泊车「质检中」<b>合计</b> ≤（目标水位 − 每批数量）时守护才补领（默认合计 ≤100 才领）；按选中的车型与范围取数，上一批未到账时按在途量不重复补。硬上限默认 <b>0 = 不限制总量</b>，如需封顶可填正数。合计达到目标水位时手动领取也会拦截；仅当硬上限为正数时才按硬顶裁剪。结束 / 异常会通知。</div>
+      <div class="hint" style="margin:4px 0 2px">行车与泊车「质检中」<b>合计</b> ≤（目标水位 − 每批数量）时守护才补领（默认合计 ≤100 才领）；按选中的车型与范围取数，上一批未到账时按在途量不重复补。硬上限默认 <b>0 = 不限制总量</b>，如需封顶可填正数。<b>这里的目标水位只作用于「自动补到目标」和水位守护；上方「直接领取」不会因为达到目标水位被拦截</b>，手动仅在你主动填写正数硬上限时才按硬顶裁剪，且该硬顶不与目标水位联动抬高。结束 / 异常会通知。</div>
       <div class="row" style="margin-top:0;flex-wrap:wrap">
         <button id="claimGuardStart" class="primary" type="button">开启水位守护</button>
         <button id="claimGuardStop" type="button" disabled>停止守护</button>
@@ -381,7 +381,7 @@
   <script>
   // 脚本缓存版本号跟随页面版本：3.0.5 → v=305，3.0.6 → v=306；首次下载后第二次本地命中，改脚本发版时同步 bump
   (function () {
-    var v = "321";
+    var v = "323";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
