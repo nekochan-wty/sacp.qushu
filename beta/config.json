@@ -60,13 +60,17 @@
     "qualityUserName": 10,
     "qualityStatusDesc": 9
   },
-  "latestVersion": "3.0.14-beta.5先行版",
+  "latestVersion": "3.0.14-beta.6先行版",
   "channel": "beta",
   "betaGate": true,
   "betaAllowEmployeeNos": ["wx252278"],
   "betaAllowNames": ["吴天宇"],
-  "notice": "【先行版 3.0.14-beta.5】按使用反馈调整手动领取：①不再因达到“目标水位”拦截手动领取，也不再弹“请调高目标水位”；只有你手动填了正数硬上限时才会裁剪/拦截，默认 0 不限制、且不再为查水位强制请求账号合计。②领取范围拆成三个选项：待质检(0)、待复检(4/5)、全部(0/4/5)，旧的“全部可领(045)”配置和挂机任务自动兼容。beta.4 的误报失败/重复领取熔断修复保留。Ctrl+F5 强刷。",
+  "notice": "【先行版 3.0.14-beta.6】修复手动粘贴/抓包 TOKEN 仍 401 的问题：①粘贴整行 authorization、带 Bearer/引号/逗号都能自动提取真正的 JWT；②本地校验过期时间，过期直接提示，不再只报笼统 401；③自动扫描若拿到过期/刷新令牌，不再覆盖你当前仍有效的 TOKEN；④账号条会显示“已过期”。同时移除全部圣诞雪花/圣诞树/灯串/礼物装饰，主色改为沉稳蓝。Ctrl+F5 强刷。",
   "changelog": [
+    {
+      "version": "3.0.14-beta.6先行版",
+      "text": "TOKEN 健壮性与节后界面（仅先行版，缓存号 321）：①新增 sanitizeToken，从整行 authorization/Cookie/带引号或末尾逗号的复制内容中正则提取三段式 JWT，抽不到再去 Bearer/前缀且不清空原值（兼容不透明令牌）；getToken、自动获取、保存、拉取统一走清洗。②parseJwtClaims 统一解析，新增 tokenExpInfo（30 秒时钟宽限，无 exp 不误判）、tokenAuthHint，pullPage/sacpPost/sacpGet 的 401 按“格式错误/已过期/被拒或选错令牌”给出可操作提示并带尾号；账号条过期红字，保存过期 TOKEN 明确警告。③autoGetToken 防覆盖：扫描到的新 TOKEN 明确过期而当前 TOKEN 未过期时保留当前值并提示，避免壳只按 iat 选到过期/刷新令牌后覆盖手动值（壳 background 选 token 算法暂未发版，云端先兜底）。④移除圣诞雪花背景/鼠标尾迹 JS 与 CSS、顶部灯串/圣诞树/礼物/铃铛 SVG、圣诞树 favicon 与更新日志标题图标；品牌色由圣诞松绿+红改为沉稳蓝（#2563eb/#1d4ed8/#16306b），错误红、警告橙、成功绿等语义色与 beta 门禁红保留；历史更新日志中的“圣诞特别版”版本名作为记录保留。beta.5 手动去水位拦截与三范围、beta.4 领取熔断均保留。"
+    },
     {
       "version": "3.0.14-beta.5先行版",
       "text": "手动领取体验调整（仅先行版验证，正式暂不同步）：①移除手动领取的目标水位 high 阻断与“请调高目标水位”提示，claimLimits 的 high 仅继续用于自动补领/水位守护；默认 cap=0 时手动流程不再调用 queryMyTotalPair 强查账号合计，避免余量接口异常或台账延迟挡住领取；仅当用户显式设置 cap>0 硬上限时才查询合计、按剩余空间裁剪并在触顶时拦截，查询失败为保证硬顶不被突破而中止并提示可把硬顶改 0。②领取范围由两项改为三项：待质检 value=0（qualityStatusList=[0]）、待复检 value=45（[4,5]）、全部 value=all（[0,4,5]）；新增 normalizeClaimScope 归一化，claimScopeVal/claimScopeName/claimListBody 与挂机窗 cfg.scope 回填统一兼容旧值 045 及 4。手动成功提示在无 mineTotal 时不显示领后合计。beta.4 的服务端确认数口径、claimUnknown 熔断解锁、CLAIM_MANUAL_BUSY 防重入均保留，缓存号 320。"
