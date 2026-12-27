@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.15-beta.1先行版";
+  const VERSION = "3.0.15-beta.2先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1101,7 +1101,10 @@
   // ---------- 预刷数据集直接领取（批量，行车集 / 泊车集） ----------
   const CLAIM_TYPES = {
     driving: { name: "行车集", full: "行车OCC真值预刷训练", code: "OCC_DRIVING_PRELABEL", keyword: "行车" },
-    parking: { name: "泊车集", full: "泊车OCC真值预刷训练", code: "OCC_PRELABEL", keyword: "泊车" }
+    parking: { name: "泊车集", full: "泊车OCC真值预刷训练", code: "OCC_PRELABEL", keyword: "泊车" },
+    // 总池：列表请求不传 datasetTypeCode（服务端返回全部预刷类型），候选再用 isItemOfType 收敛到行车/泊车。
+    // 提交接口只按 datasetIds 领取、不带类型，因此两类 id 可在同一批内提交。
+    all: { name: "总池", full: "行车+泊车", code: null, keyword: "" }
   };
   let CLAIM_PENDING = null;
   let CLAIM_TYPE = "driving";
@@ -1241,6 +1244,7 @@
     };
   }
   function isItemOfType(x, typeKey) {
+    if (typeKey === "all") return isItemOfType(x, "driving") || isItemOfType(x, "parking");
     const info = CLAIM_TYPES[typeKey];
     if (!info || !x) return false;
     if (x.datasetTypeCode && String(x.datasetTypeCode) === info.code) return true;
@@ -1362,10 +1366,15 @@
     const box = $("claimConfirm");
     if (box) box.hidden = true;
   }
+  function claimTotalPair() {
+    const d = CLAIM_COUNTS.driving, p = CLAIM_COUNTS.parking;
+    return (d == null || p == null) ? null : d + p;
+  }
   function renderClaimCounts() {
-    const cd = $("cntDriving"), cp = $("cntParking");
+    const cd = $("cntDriving"), cp = $("cntParking"), ca = $("cntAll");
     if (cd) cd.textContent = "可用 " + (CLAIM_COUNTS.driving == null ? "--" : CLAIM_COUNTS.driving) + " 条";
     if (cp) cp.textContent = "可用 " + (CLAIM_COUNTS.parking == null ? "--" : CLAIM_COUNTS.parking) + " 条";
+    if (ca) { const tot = claimTotalPair(); ca.textContent = "可用 " + (tot == null ? "--" : tot) + " 条"; }
   }
   async function refreshClaimCounts(silent) {
     if (CLAIM_COUNT_BUSY) return false;
@@ -1390,7 +1399,7 @@
       CLAIM_COUNTS_LOADED = true;
       renderClaimCounts();
       $("claimPoolInfo").textContent = "库存更新 " + new Date().toLocaleTimeString();
-      if (!silent) claimSetMsg(`库存已更新：行车集 ${d} 条，泊车集 ${p} 条`, "ok");
+      if (!silent) claimSetMsg(`库存已更新：行车集 ${d} 条，泊车集 ${p} 条，总池合计 ${d + p} 条`, "ok");
       return true;
     } catch (e) {
       CLAIM_COUNTS_LOADED = false;
@@ -1448,12 +1457,18 @@
   $("claimTypeBox").addEventListener("click", (e) => {
     const btn = e.target && e.target.closest ? e.target.closest(".claim-type") : null;
     if (!btn) return;
-    CLAIM_TYPE = btn.getAttribute("data-type") === "parking" ? "parking" : "driving";
+    const t = btn.getAttribute("data-type");
+    CLAIM_TYPE = (t === "parking" || t === "all") ? t : "driving";
     document.querySelectorAll("#claimTypeBox .claim-type").forEach(b => b.classList.toggle("active", b === btn));
     resetClaimConfirm();
     claimSetMsg("");
-    const c = CLAIM_COUNTS[CLAIM_TYPE];
-    $("claimPoolInfo").textContent = c == null ? "" : `${CLAIM_TYPES[CLAIM_TYPE].name}可用 ${c} 条`;
+    if (CLAIM_TYPE === "all") {
+      const tot = claimTotalPair();
+      $("claimPoolInfo").textContent = tot == null ? "" : `总池（行车+泊车）可用 ${tot} 条`;
+    } else {
+      const c = CLAIM_COUNTS[CLAIM_TYPE];
+      $("claimPoolInfo").textContent = c == null ? "" : `${CLAIM_TYPES[CLAIM_TYPE].name}可用 ${c} 条`;
+    }
   });
 
   $("claimRefresh").addEventListener("click", () => { refreshClaimCounts(false); });
@@ -1542,9 +1557,14 @@
         throw e0;
       }
       try {
-        const other = p.type === "driving" ? "parking" : "driving";
-        CLAIM_COUNTS[other] = await queryClaimTotal(token, other, p.scope);
-        renderClaimCounts();
+        if (p.type === "all") {
+          // 总池执行中用的是混合列表回查；结束后静默把行车/泊车两个卡片分别校准
+          await refreshClaimCounts(true);
+        } else {
+          const other = p.type === "driving" ? "parking" : "driving";
+          CLAIM_COUNTS[other] = await queryClaimTotal(token, other, p.scope);
+          renderClaimCounts();
+        }
       } catch (e) {}
       $("claimPoolInfo").textContent = `${info.name}可用 ${after != null ? after : (CLAIM_COUNTS[p.type] == null ? "--" : CLAIM_COUNTS[p.type])} 条`;
       const clampTip = p.requested > got ? `（申请 ${p.requested} 条，受库存${p.cap > 0 ? "或账号硬上限" : ""}按实领 ${got}）` : "";
@@ -1599,6 +1619,7 @@
   function readAutoClaimForm() {
     const token = getToken();
     if (!token) return { error: "请先粘贴或自动获取 TOKEN" };
+    if (CLAIM_TYPE === "all") return { error: "总池（行车+泊车）目前支持上方手动「直接领取」；自动补到目标/按条数领取请先选择行车集或泊车集。" };
     const lim = claimLimits(); // high 与「自动水位」共用；cap=0 不封顶
     const goal = autoGoalValue();
     // v3.0.12：按条数总目标与手动「直接领取」共用 #claimCount；count 仍是每轮提交基准（接口单批上限内）。
@@ -1896,6 +1917,7 @@
   function readGuardForm() {
     const token = getToken();
     if (!token) return { error: "请先粘贴或自动获取 TOKEN" };
+    if (CLAIM_TYPE === "all") return { error: "水位守护按行车/泊车分别监控，请先选择具体分类；总池可用于手动直接领取。" };
     const high = parseInt($("guardHigh").value, 10);
     const batch = parseInt($("guardBatch").value, 10);
     const intervalSec = parseInt($("guardInterval").value, 10);
