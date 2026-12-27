@@ -260,13 +260,16 @@
   <section id="panelClaim" class="panel" hidden>
   <div class="sec">预刷数据集直接领取（批量）</div>
   <div id="claimWarn" style="color:#1d4ed8;font-size:12px;margin:4px 0;font-weight:600;">开发完成，可能会存在bug，请及时反馈，这个家不能没有你</div>
-  <label>数据集分类（只领行车集 / 泊车集）</label>
+  <label>数据集分类（行车集 / 泊车集 / 总池）</label>
   <div class="claim-types" id="claimTypeBox">
     <button type="button" class="claim-type active" data-type="driving">
-      <b>行车集</b><span>行车 OCC 真值预刷</span><em id="cntDriving">可用 -- 条</em>
+      <b>行车集</b><span>行车 OCC 预刷</span><em id="cntDriving">可用 -- 条</em>
     </button>
     <button type="button" class="claim-type" data-type="parking">
-      <b>泊车集</b><span>泊车 OCC 真值预刷</span><em id="cntParking">可用 -- 条</em>
+      <b>泊车集</b><span>泊车 OCC 预刷</span><em id="cntParking">可用 -- 条</em>
+    </button>
+    <button type="button" class="claim-type" data-type="all">
+      <b>总池</b><span>行车 + 泊车一起</span><em id="cntAll">可用 -- 条</em>
     </button>
   </div>
   <div class="row" style="margin-top:4px;flex-wrap:wrap">
@@ -387,7 +390,7 @@
   <script>
   // 脚本缓存版本号跟随页面版本：3.0.5 → v=305，3.0.6 → v=306；首次下载后第二次本地命中，改脚本发版时同步 bump
   (function () {
-    var v = "325";
+    var v = "326";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
