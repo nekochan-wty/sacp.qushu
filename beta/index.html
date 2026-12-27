@@ -214,6 +214,12 @@
     <label><input type="checkbox" name="mode" value="fj">待复检（全部，不过滤日期，按领取时间）</label>
     <label><input type="checkbox" name="mode" value="all">全部状态（不过滤，最慢）</label>
   </div>
+  <label for="taskTypeFilter">任务类型（按类型从服务端筛选后再拉取；默认全部，不影响数据领取）</label>
+  <select id="taskTypeFilter" style="width:210px">
+    <option value="">全部类型（不筛选）</option>
+    <option value="driving">仅行车</option>
+    <option value="parking">仅泊车</option>
+  </select>
   <label for="limitNum">数量上限（选填，只要前 N 条；留空 = 全部。例如拉了 400 条只要 100 条就填 100，凑够 100 条会停止翻页不浪费）</label>
   <input id="limitNum" type="number" min="1" placeholder="例如 100" style="width:110px">
   <div class="row">
@@ -381,7 +387,7 @@
   <script>
   // 脚本缓存版本号跟随页面版本：3.0.5 → v=305，3.0.6 → v=306；首次下载后第二次本地命中，改脚本发版时同步 bump
   (function () {
-    var v = "323";
+    var v = "325";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
