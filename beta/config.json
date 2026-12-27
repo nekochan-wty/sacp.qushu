@@ -60,13 +60,17 @@
     "qualityUserName": 10,
     "qualityStatusDesc": 9
   },
-  "latestVersion": "3.0.15-beta.5先行版",
+  "latestVersion": "3.0.15-beta.6先行版",
   "channel": "beta",
   "betaGate": true,
   "betaAllowEmployeeNos": ["wx252278"],
   "betaAllowNames": ["吴天宇"],
   "notice": "【先行版更新】修复后台挂机 / 自动领取计数不准和看似卡住的问题：累计以实际领取成功数为准，库存延迟时不再反复整批领取；不可领数据自动跳过；提交结果不确定时会停止并提示核对台账。Ctrl+F5 刷新后使用。",
   "changelog": [
+    {
+      "version": "3.0.15-beta.6先行版",
+      "text": "精简数据领取区的说明文字，分成短句，更短更易读；领取逻辑不变。"
+    },
     {
       "version": "3.0.15-beta.5先行版",
       "text": "优化数据领取页的部分说明，让自动领取的计数、等待与停止条件和当前实际逻辑保持一致。"
