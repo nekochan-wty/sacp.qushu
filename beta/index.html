@@ -166,7 +166,7 @@
 <body>
   <div class="hdr">
     <div class="hdr-left">
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.15-beta.9 先行版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.15-beta.10 先行版</span></h1>
     </div>
     <div class="hdr-right">
       <button id="acctChip" class="acct-chip" type="button" title="账号与 TOKEN">
@@ -360,6 +360,10 @@
         <b>自动水位</b>
         <span>行车 + 泊车总量监控，低于阈值按批自动补领，支持后台挂机小窗</span>
       </button>
+      <button type="button" class="more-entry" data-more="release">
+        <b>按名称释放数据</b>
+        <span>粘贴多个完整数据集名称，先核对质检中命中条数，确认后退回公共池</span>
+      </button>
     </div>
   </div>
 
@@ -407,13 +411,34 @@
       </div>
     </div>
   </div>
+
+  <div id="moreRelease" hidden>
+    <button type="button" class="more-back" data-more-back>← 返回更多功能</button>
+    <div class="sec">按数据集名称释放（仅本人「质检中」）</div>
+    <div class="hint" style="margin:4px 0">
+      一行一个<b>完整数据集名称</b>（也支持逗号 / 分号分隔），先查询命中条数，确认后才会释放；释放等于把这些任务退回公共池，<b>不能转派给指定同事，也不能撤销</b>。待复检 / 已完成状态不在本功能范围。
+    </div>
+    <textarea id="releaseNames" spellcheck="false" placeholder="例如：&#10;S00317_xxx_20261220&#10;S00320_xxx_20261221" style="width:100%;min-height:132px;margin-top:6px;padding:8px 10px;border:1px solid #d6deea;border-radius:10px;font:12px/1.6 ui-monospace,Menlo,Consolas,monospace;resize:vertical;box-sizing:border-box"></textarea>
+    <div class="row" style="margin-top:6px;flex-wrap:wrap">
+      <button id="releaseCheckBtn" class="primary" type="button">查询质检中命中</button>
+      <button id="releaseClearBtn" type="button">清空</button>
+      <span id="releaseMsg" class="hint" style="flex:1;min-width:180px"></span>
+    </div>
+    <div id="releasePreview" class="pad" hidden style="margin-top:8px;border:1px solid #e5e7eb;border-radius:10px;background:#fafafa"></div>
+    <div id="releaseConfirmRow" class="row" hidden style="margin-top:8px;flex-wrap:wrap;align-items:center">
+      <button id="releaseConfirmBtn" type="button" style="background:#dc2626;color:#fff;border:1px solid #b91c1c;border-radius:10px;padding:8px 16px;font-weight:600;cursor:pointer">确认释放</button>
+      <button id="releaseCancelBtn" type="button">取消</button>
+      <span class="hint" style="color:#b91c1c">确认后按上述名称释放全部质检中任务，操作不可撤销。</span>
+    </div>
+    <div id="releaseResult" class="pad" hidden style="margin-top:8px"></div>
+  </div>
   </section>
 
   <script>
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "333";
+    var v = "334";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
