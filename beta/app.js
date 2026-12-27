@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.15-beta.10先行版";
+  const VERSION = "3.0.15-beta.11先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -2825,23 +2825,21 @@
     if (row) row.hidden = true;
     if (pv) { pv.hidden = true; pv.innerHTML = ""; }
   }
-  async function releaseCheck() {
+  // 预检核心：按名称数组查合并命中数，可选逐个核对 0 命中名称，渲染预览并放行二次确认。返回命中总数。
+  async function releaseRunCheck(names, opts) {
+    opts = opts || {};
     const token = getToken();
-    const ta = $("releaseNames");
-    const names = parseReleaseNames(ta ? ta.value : "");
-    const btn = $("releaseCheckBtn");
     const resultBox = $("releaseResult");
     releaseResetConfirm();
     if (resultBox) { resultBox.hidden = true; resultBox.innerHTML = ""; }
-    if (!token) { releaseSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
-    if (!names.length) { releaseSetMsg("请先粘贴至少一个完整数据集名称", "err"); return; }
-    if (btn) { btn.disabled = true; btn.textContent = "查询中…"; }
+    if (!token) { releaseSetMsg("请先粘贴或自动获取 TOKEN", "err"); return 0; }
+    if (!names || !names.length) { releaseSetMsg(opts.emptyMsg || "请先提供至少一个完整数据集名称", "err"); return 0; }
     releaseSetMsg("正在查询质检中命中数量…");
     try {
       const j = await sacpPost(token, CFG.api, Object.assign(releaseQueryDTO(names), { pageNo: 1, pageSize: 1 }));
       const total = Number((j.data || {}).total) || 0;
       let zero = [], failed = 0;
-      if (names.length <= RELEASE_NAME_CHECK_LIMIT) {
+      if (!opts.skipZero && names.length <= RELEASE_NAME_CHECK_LIMIT) {
         const stats = await releaseMapLimit(names, 4, async (nm) => {
           try {
             const rj = await sacpPost(token, CFG.api, Object.assign(releaseQueryDTO([nm]), { pageNo: 1, pageSize: 1 }));
@@ -2854,13 +2852,14 @@
       const pv = $("releasePreview");
       if (pv) {
         const html = [];
-        html.push(`<div style="font-weight:600">名称 ${names.length} 个，质检中命中 <span style="color:#b91c1c">${total}</span> 条。</div>`);
+        const lead = typeof opts.leadHtml === "function" ? opts.leadHtml(total, names) : "";
+        html.push(`<div style="font-weight:600">${lead || (`名称 ${names.length} 个，质检中命中 <span style="color:#b91c1c">${total}</span> 条。`)}</div>`);
         if (zero.length) {
           html.push(`<div style="color:#6b7280;margin-top:6px">以下 ${zero.length} 个名称当前没有质检中任务（可能已释放 / 已完成 / 名称不完整）：</div>`);
           html.push(`<div style="max-height:120px;overflow:auto;margin-top:4px;padding:6px 8px;border:1px solid #eee;border-radius:8px;background:#fff;font:11px/1.6 ui-monospace,Menlo,Consolas,monospace;color:#6b7280;white-space:pre-wrap;word-break:break-all">${zero.map(esc).join("\n")}</div>`);
         }
         if (failed) html.push(`<div style="color:#b45309;margin-top:6px">${failed} 个名称单独核对失败，不影响按合并条件释放，以总命中数为准。</div>`);
-        if (names.length > RELEASE_NAME_CHECK_LIMIT) html.push(`<div style="color:#6b7280;margin-top:6px">名称超过 ${RELEASE_NAME_CHECK_LIMIT} 个，未逐个核对未命中项，合并命中总数以上方为准。</div>`);
+        if (!opts.skipZero && names.length > RELEASE_NAME_CHECK_LIMIT) html.push(`<div style="color:#6b7280;margin-top:6px">名称超过 ${RELEASE_NAME_CHECK_LIMIT} 个，未逐个核对未命中项，合并命中总数以上方为准。</div>`);
         if (total <= 0) html.push(`<div style="color:#b91c1c;margin-top:6px">没有可释放的质检中数据，确认按钮不会启用。</div>`);
         pv.innerHTML = html.join("");
         pv.hidden = false;
@@ -2871,15 +2870,113 @@
         releasePendingNames = names;
         if (row) row.hidden = false;
         if (cb) { cb.disabled = false; cb.textContent = `确认释放 ${total} 条`; }
-        releaseSetMsg("请核对名称与命中数，确认后释放；释放不可撤销。", "");
+        releaseSetMsg(opts.confirmHint || "请核对名称与命中数，确认后释放；释放不可撤销。", "");
       } else {
         if (row) row.hidden = true;
         releaseSetMsg("未查询到质检中数据，无需释放。", "err");
       }
+      return total;
     } catch (e) {
       releaseSetMsg("查询失败：" + (e && e.message ? e.message : e), "err");
+      return 0;
+    }
+  }
+  async function releaseCheck() {
+    const ta = $("releaseNames");
+    const names = parseReleaseNames(ta ? ta.value : "");
+    const btn = $("releaseCheckBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "查询中…"; }
+    try {
+      await releaseRunCheck(names, { emptyMsg: "请先粘贴至少一个完整数据集名称" });
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = "查询质检中命中"; }
+    }
+  }
+
+  // ---- 按数量选取：拉本人质检中列表 → 过滤 / 抽样 → 复用名称预检与分组释放 ----
+  function releaseTypeCode(v) {
+    return v === "driving" ? "OCC_DRIVING_PRELABEL" : v === "parking" ? "OCC_PRELABEL" : null;
+  }
+  async function fetchReleasePool(token, typeCode) {
+    const pageSize = 200, maxPages = 20; // 安全上限约 4000 条；更多时提示加筛选，避免无限翻页
+    let total = 0;
+    const items = [], seen = new Set();
+    for (let pageNo = 1; pageNo <= maxPages; pageNo++) {
+      const d = await pullPage(token, pageNo, [1], typeCode);
+      if (pageNo === 1) total = Number(d.total) || 0;
+      const list = d.list || [];
+      if (!list.length) break;
+      list.forEach(x => {
+        const k = x.id != null ? "i" + x.id : (x.datasetId != null ? "d" + x.datasetId : "n" + x.datasetName);
+        if (k && !seen.has(k)) { seen.add(k); items.push(x); }
+      });
+      if (list.length < pageSize) break;
+      if (total > 0 && items.length >= total) break;
+    }
+    return { items, total: total || items.length, truncated: items.length >= maxPages * pageSize };
+  }
+  // 纯选取：关键字过滤 + 随机 / 时间排序后取前 count；缺失时间排最后。
+  function pickReleaseItems(items, count, strategy, keyword) {
+    const arr = (items || []).slice();
+    const kw = String(keyword || "").trim();
+    if (kw) {
+      for (let i = arr.length - 1; i >= 0; i--) {
+        if (!String(arr[i].datasetName || "").includes(kw)) arr.splice(i, 1);
+      }
+    }
+    if (strategy === "oldest") {
+      arr.sort((a, b) => (Number(a.claimTime) || Infinity) - (Number(b.claimTime) || Infinity));
+    } else if (strategy === "newest") {
+      arr.sort((a, b) => (Number(b.claimTime) || -Infinity) - (Number(a.claimTime) || -Infinity));
+    } else {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+      }
+    }
+    const n = Math.max(0, Math.floor(Number(count) || 0));
+    return { picked: arr.slice(0, n), matched: arr.length };
+  }
+  function releaseNamesOf(rows) {
+    return [...new Set((rows || []).map(x => String(x.datasetName || "").trim()).filter(Boolean))];
+  }
+  async function releasePickAndCheck() {
+    const token = getToken();
+    const btn = $("releasePickBtn");
+    const info = $("releaseCountInfo");
+    const numEl = $("releaseCountNum");
+    const count = parseInt(numEl ? numEl.value : "0", 10);
+    const type = ($("releaseCountType") || {}).value || "all";
+    const strategy = ($("releaseCountStrategy") || {}).value || "random";
+    const keyword = ($("releaseCountKeyword") || {}).value || "";
+    releaseResetConfirm();
+    const oldResult = $("releaseResult");
+    if (oldResult) { oldResult.hidden = true; oldResult.innerHTML = ""; }
+    if (!token) { releaseSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
+    if (!(count > 0)) { releaseSetMsg("释放数量必须是正整数", "err"); return; }
+    if (btn) { btn.disabled = true; btn.textContent = "拉取中…"; }
+    releaseSetMsg("正在拉取当前质检中列表…");
+    try {
+      const { items, total, truncated } = await fetchReleasePool(token, releaseTypeCode(type));
+      if (info) info.textContent = `服务端质检中约 ${total} 条${truncated ? "（达到拉取上限，请加类型 / 关键字缩小范围）" : ""}。`;
+      if (!items.length) { releaseSetMsg("当前所选范围内没有质检中数据。", "err"); return; }
+      const { picked, matched } = pickReleaseItems(items, count, strategy, keyword);
+      if (!picked.length) {
+        releaseSetMsg(keyword.trim() ? `没有名称包含“${keyword.trim()}”的质检中数据。` : "没有可选取的数据。", "err");
+        return;
+      }
+      const names = releaseNamesOf(picked);
+      const stratText = strategy === "oldest" ? "最早领取" : strategy === "newest" ? "最晚领取" : "随机";
+      const typeText = type === "driving" ? "仅行车 OCC" : type === "parking" ? "仅泊车 OCC" : "行车 + 泊车";
+      await releaseRunCheck(names, {
+        skipZero: true,
+        confirmHint: "请核对预选范围与命中数；确认后这些名称下的质检中任务会被释放，不可撤销。",
+        leadHtml: (hit) => `按数量选取（${typeText} · ${stratText}${keyword.trim() ? ` · 名称含“${esc(keyword.trim())}”` : ""}）：匹配 ${matched} 条，选中 ${picked.length} 条${picked.length < count ? `（不足 ${count}，按实际选取）` : ""}，去重名称 ${names.length} 个，服务端命中 <span style="color:#b91c1c">${hit}</span> 条。`
+      });
+    } catch (e) {
+      releaseSetMsg("拉取 / 预选失败：" + (e && e.message ? e.message : e), "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "拉取并预选"; }
     }
   }
   async function releaseDo() {
@@ -2955,6 +3052,32 @@
       releaseSetMsg("名称已修改，请重新查询命中。", "");
     }
   });
+  const releasePickBtn = $("releasePickBtn");
+  if (releasePickBtn) releasePickBtn.addEventListener("click", releasePickAndCheck);
+  document.querySelectorAll('input[name="releaseMode"]').forEach(radio => {
+    radio.addEventListener("change", () => {
+      if (!radio.checked) return;
+      const byCount = radio.value === "count";
+      const paneText = $("releasePaneText"), paneCount = $("releasePaneCount");
+      if (paneText) paneText.hidden = byCount;
+      if (paneCount) paneCount.hidden = !byCount;
+      releaseResetConfirm();
+      const rb = $("releaseResult");
+      if (rb) { rb.hidden = true; rb.innerHTML = ""; }
+      releaseSetMsg("");
+    });
+  });
+  // 数量 / 范围 / 方式 / 关键字一改，旧预选确认立即作废，避免按旧条件误释放
+  const releaseCountPane = $("releasePaneCount");
+  if (releaseCountPane) {
+    ["input", "change"].forEach(ev => releaseCountPane.addEventListener(ev, (e) => {
+      if (e.target && e.target.id === "releasePickBtn") return;
+      if (releasePendingNames) {
+        releaseResetConfirm();
+        releaseSetMsg("选取条件已修改，请重新拉取并预选。", "");
+      }
+    }));
+  }
   document.querySelectorAll(".tab").forEach(btn => {
     btn.addEventListener("click", () => {
       switchPanel(btn.dataset.panel);
