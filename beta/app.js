@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.15-beta.2先行版";
+  const VERSION = "3.0.15-beta.3先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -938,16 +938,19 @@
     }
   });
 
-  // 拉取内容互斥：勾「全部状态」→ 其它取消；勾其它 → 「全部状态」取消
+  // 拉取内容互斥（按作业口径）：「完成」「全部状态」是单独模式，各自与其它项互斥；
+  // 「质检中」「待复检」可多选共存。取消勾选时不强制补选，点「拉取」再校验至少一项。
   $("modeBox").addEventListener("change", (e) => {
     const t = e.target;
-    if (!t || t.name !== "mode") return;
-    if (t.value === "all" && t.checked) {
-      document.querySelectorAll('#modeBox input[name="mode"]').forEach(i => { if (i.value !== "all") i.checked = false; });
-    } else if (t.value !== "all" && t.checked) {
-      const all = document.querySelector('#modeBox input[name="mode"][value="all"]');
-      if (all) all.checked = false;
-    }
+    if (!t || t.name !== "mode" || !t.checked) return;
+    const clearModes = (vals) => {
+      document.querySelectorAll('#modeBox input[name="mode"]').forEach(i => {
+        if (vals.includes(i.value)) i.checked = false;
+      });
+    };
+    if (t.value === "all") clearModes(["done", "zj", "fj"]);
+    else if (t.value === "done") clearModes(["zj", "fj", "all"]);
+    else if (t.value === "zj" || t.value === "fj") clearModes(["done", "all"]);
   });
 
   $("statusFilter").addEventListener("change", renderPreview);
@@ -1009,6 +1012,11 @@
     document.addEventListener("pointerdown", (e) => { if (d.open && !d.contains(e.target)) d.open = false; });
     update();
   }
+  // 顶部版本号自动跟随代码 VERSION，避免 index.html 写死导致发版后标题仍停在旧版
+  (function renderVerTag() {
+    const el = $("verTag");
+    if (el) el.textContent = "v" + VERSION.replace(/(先行版|正式版)$/, " $1");
+  })();
   enhanceDropdown($("modeBox"), "multi");
   enhanceDropdown($("statusFilter"), "multi");
   enhanceDropdown($("fmtOpts"), "single");
