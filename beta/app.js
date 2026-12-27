@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.14-beta.7先行版";
+  const VERSION = "3.0.15-beta.1先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -226,6 +226,18 @@
   const linkOf = x => x.datasetId
     ? `https://sacp.seres.cn/vector/?dataId=${x.datasetId}&sourceType=Train&mode=View&specVersionCode=${/DRIVING/i.test(x.taskTypeCode || "") ? "OCC_DRIVING_PRELABEL_TRAIN_1.0.0" : "OCC_PRELABEL_TRAIN_1.0.0"}`
     : "";
+  // 质检取数任务类型：主筛选走服务端 taskTypeCode（单值字符串，传数组会 500；编码与领取/本人余量一致）。
+  // taskKindOf 仅用于首页采样校验服务端是否真按类型返回，以及摘要展示，不再拿它本地过滤全量数据。
+  const QUALITY_TYPE_CODE = { driving: "OCC_DRIVING_PRELABEL", parking: "OCC_PRELABEL" };
+  function taskKindOf(x) {
+    const s = `${(x && x.taskTypeCode) || ""} ${(x && x.taskTypeName) || ""}`;
+    if (/DRIVING|行车/i.test(s)) return "driving";
+    if (/OCC_PRELABEL|PARKING|泊车/i.test(s)) return "parking";
+    return "other";
+  }
+  function taskFilterLabel(f) {
+    return f === "driving" ? "仅行车" : f === "parking" ? "仅泊车" : "全部类型";
+  }
   const parseDay = s => {
     const p = String(s || "").split(/[-\/]/).map(Number);
     if (p.length !== 3 || p.some(isNaN)) return null;
@@ -379,11 +391,11 @@
     el.className = cls || "";
   }
 
-  async function pullPage(token, p, statusList) {
+  async function pullPage(token, p, statusList, taskTypeCode) {
     const res = await callApi({
       url: CFG.api || DEFAULT_CONFIG.api,
       token, method: "POST",
-      body: { ...BASE_BODY, pageSize: CFG.pageSize || DEFAULT_CONFIG.pageSize, qualityStatusList: statusList, pageNo: p }
+      body: { ...BASE_BODY, taskTypeCode: taskTypeCode || null, pageSize: CFG.pageSize || DEFAULT_CONFIG.pageSize, qualityStatusList: statusList, pageNo: p }
     });
     if (res.status === 401) throw new Error("401：" + tokenAuthHint(token));
     if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
@@ -538,6 +550,7 @@
   async function pullAll(token, statusList, stopBefore, opts) {
     const maxCount = (opts && opts.maxCount) || 0;
     const isMatch = (opts && opts.isMatch) || null;
+    const taskTypeCode = (opts && opts.taskTypeCode) || null;
     const seenM = new Set();
     let matched = 0;
     const countMatch = (lst) => {
@@ -548,7 +561,7 @@
         if (isMatch(x)) { seenM.add(k); matched++; }
       }
     };
-    const d0 = await pullPage(token, 1, statusList);
+    const d0 = await pullPage(token, 1, statusList, taskTypeCode);
     const total = d0.total != null ? d0.total : null;
     const pages = d0.pages ? Number(d0.pages) : (total != null ? Math.ceil(total / (CFG.pageSize || DEFAULT_CONFIG.pageSize)) : 1);
     const all = (d0.list || []).slice();
@@ -565,7 +578,7 @@
     } else {
       for (let p = 2; p <= pages; p++) {
         $("pullMsg").textContent = `拉取中… 第 ${p}/${pages} 页（已 ${all.length} 条）`;
-        const lst = (await pullPage(token, p, statusList)).list || [];
+        const lst = (await pullPage(token, p, statusList, taskTypeCode)).list || [];
         if (!lst.length) break;
         all.push(...lst);
         countMatch(lst);
@@ -858,9 +871,12 @@
       const matchDone = x => [2, 3, 6].includes(Number(x.qualityStatus)) && x.finishTime != null && x.finishTime >= mStart && x.finishTime <= mEnd && withinTime(x.finishTime, fromMin, toMin);
       const matchZj = x => Number(x.qualityStatus) === 1 && withinTime(x.claimTime, fromMin, toMin);
       const matchFj = x => Number(x.qualityStatus) === 4 && withinTime(x.claimTime, fromMin, toMin);
+      const typeFilter = ($("taskTypeFilter") && $("taskTypeFilter").value) || "";
+      const typeCode = QUALITY_TYPE_CODE[typeFilter] || null;
+      // 类型已由服务端 taskTypeCode 过滤，返回行即目标类型；本地只保留日期/时段/状态匹配与数量早停。
       const isMatch = modes.includes("all") ? matchAll : x => (modes.includes("done") && matchDone(x)) || (modes.includes("zj") && matchZj(x)) || (modes.includes("fj") && matchFj(x));
       const maxCount = limitCount();
-      const res = await pullAll(token, statusList, earlyStop && dd ? dayStart(dd) : null, { maxCount, isMatch });
+      const res = await pullAll(token, statusList, earlyStop && dd ? dayStart(dd) : null, { maxCount, isMatch, taskTypeCode: typeCode });
       const all = res.list;
       const scoped = [];
       const seen = new Set();
@@ -890,8 +906,17 @@
       const matchedTotal = scoped.length;
       if (maxCount && scoped.length > maxCount) scoped.length = maxCount;
       const limitNote = maxCount ? `；数量上限前 ${maxCount} 条（符合条件共 ${matchedTotal} 条，${res.cutByCount ? "凑够即停未多翻" : "已拉完"}）` : "";
-      const head = `服务端状态=${statusList ? JSON.stringify(statusList) : "全部"}，updateTime 倒序翻 ${res.pagesFetched} 页${res.earlyStopped ? (res.cutByCount ? "凑够数量后早停" : "后早停") : ""}，共取回 ${all.length} 条${limitNote}`;
-      const summaryNote = `${notes.join(" ｜ ")}　（${head}）`;
+      const head = `服务端状态=${statusList ? JSON.stringify(statusList) : "全部"}，任务类型=${typeCode || "全部"}，updateTime 倒序翻 ${res.pagesFetched} 页${res.earlyStopped ? (res.cutByCount ? "凑够数量后早停" : "后早停") : ""}，共取回 ${all.length} 条${limitNote}`;
+      const typeTag = typeFilter ? `【任务类型：${taskFilterLabel(typeFilter)}】` : "";
+      // 采样校验：选了类型且服务端有返回，但前 50 条没有一条像目标类型，多半是 taskTypeCode 未被该状态接口识别或编码不符。
+      let typeWarn = "";
+      if (typeFilter && typeCode && Array.isArray(all) && all.length) {
+        const sample = all.slice(0, 50);
+        if (!sample.some(x => taskKindOf(x) === typeFilter)) {
+          typeWarn = `⚠️ 前 ${sample.length} 条均不像「${taskFilterLabel(typeFilter)}」，服务端可能未按 taskTypeCode=${typeCode} 过滤，请核对请求参数；`;
+        }
+      }
+      const summaryNote = `${typeWarn}${typeTag}${notes.join(" ｜ ")}　（${head}）`;
       MODES = modes;
       PULL_DATE = pdate;
       PULL_LIMIT = maxCount;
