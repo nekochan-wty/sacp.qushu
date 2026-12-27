@@ -361,8 +361,8 @@
         <span>行车 + 泊车总量监控，低于阈值按批自动补领，支持后台挂机小窗</span>
       </button>
       <button type="button" class="more-entry" data-more="release">
-        <b>按名称释放数据</b>
-        <span>粘贴多个完整数据集名称，先核对质检中命中条数，确认后退回公共池</span>
+        <b>释放数据</b>
+        <span>按名称粘贴或按数量选取本人质检中数据，核对命中条数后确认退回公共池</span>
       </button>
     </div>
   </div>
@@ -414,9 +414,9 @@
 
   <div id="moreRelease" hidden>
     <button type="button" class="more-back" data-more-back>← 返回更多功能</button>
-    <div class="sec">按数据集名称释放（仅本人「质检中」）</div>
+    <div class="sec">释放数据（仅本人「质检中」）</div>
     <div class="hint" style="margin:4px 0">
-      一行一个<b>完整数据集名称</b>（也支持逗号 / 分号分隔），先查询命中条数，确认后才会释放；释放等于把这些任务退回公共池，<b>不能转派给指定同事，也不能撤销</b>。待复检 / 已完成状态不在本功能范围。
+      可在下方粘贴<b>完整数据集名称</b>（一行一个，也支持逗号 / 分号分隔），或切换到「按数量选取」；先查询命中条数，确认后才会释放。释放等于把任务退回公共池，<b>不能转派给指定同事，也不能撤销</b>。待复检 / 已完成状态不在本功能范围。
     </div>
     <div class="row" style="margin-top:8px;gap:16px">
       <label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="radio" name="releaseMode" value="text" checked style="margin:0"> 粘贴名称</label>
@@ -478,7 +478,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "338";
+    var v = "340";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
