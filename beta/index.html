@@ -153,7 +153,7 @@
 <body>
   <div class="hdr">
     <div class="hdr-left">
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.15-beta.6 先行版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.15-beta.7 先行版</span></h1>
     </div>
     <div class="hdr-right">
       <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
@@ -298,12 +298,12 @@
   </div>
   <div id="claimAutoBox" class="claim-auto-panel">
   <div class="row auto-goal-row" style="margin-top:2px;flex-wrap:wrap;gap:6px 14px">
-    <label style="white-space:nowrap;font-size:13px;cursor:pointer"><input type="radio" name="claimAutoGoal" value="target" checked> 补到目标总量</label>
+    <label style="white-space:nowrap;font-size:13px;cursor:pointer"><input type="radio" name="claimAutoGoal" value="target" checked> 补到账号质检总量</label>
     <label style="white-space:nowrap;font-size:13px">目标 <input id="claimAutoTarget" type="number" min="1" step="1" value="300" style="width:74px"> 条</label>
     <label style="white-space:nowrap;font-size:13px;cursor:pointer"><input type="radio" name="claimAutoGoal" value="amount"> 按上方条数领（领够即停）</label>
   </div>
   <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:8px 10px">
-    <button id="claimAutoStart" class="primary" type="button">开始补到目标</button>
+    <button id="claimAutoStart" class="primary" type="button">开始补到质检总量</button>
     <button id="claimAutoStop" type="button" disabled>停止</button>
     <label for="claimBgMode" style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer;font-size:13px;color:#b91c1c;font-weight:600">
       <input id="claimBgMode" type="checkbox" style="margin:0;width:auto"> 后台挂机（关弹窗继续）
@@ -312,7 +312,7 @@
   </div>
   <div class="hint" style="margin:2px 0 0;font-size:12px;line-height:1.7">
     「直接领取」和「按条数领」共用上方条数；每批最多提交 200 条，末批自动收窄，库存不足按实领。<br>
-    <b>① 补到目标</b>：开始查一次当前总量作基数，之后按服务端确认成功数累加，到目标即停。<br>
+    <b>① 补到账号质检总量</b>：开始查一次当前质检中总量作基数，之后按确认成功数累加，到设定总量即停。<br>
     <b>② 按条数领</b>：以上方条数为总目标，领够即停。<br>
     没货、没凑到或暂未确认成功时会持续等待，不会自动停，可随时点「停止」；仅登录 / 接口异常或结果不确定时中止。<br>
     累加的是本次新领数，领取中若完成质检或释放，实时质检中会低于累加值；想边做边维持水位用「更多功能 → 自动水位」。填了正数硬上限后，每轮重新核对余量。
@@ -376,7 +376,7 @@
         <label style="white-space:nowrap;font-size:13px">检查间隔 <input id="guardInterval" type="number" min="10" step="10" value="60" style="width:64px"> 秒</label>
         <label style="white-space:nowrap;font-size:13px">硬上限 <input id="guardCap" type="number" min="0" step="1" value="0" style="width:72px"> 条（0=不限）</label>
       </div>
-      <div class="hint" style="margin:4px 0 2px">行车与泊车「质检中」<b>合计</b> ≤（目标水位 − 每批数量）时守护才补领（默认合计 ≤100 才领）；按选中的车型与范围取数，上一批未到账时按在途量不重复补。硬上限默认 <b>0 = 不限制总量</b>，如需封顶可填正数。<b>这里的目标水位只作用于「自动补到目标」和水位守护；上方「直接领取」不会因为达到目标水位被拦截</b>，手动仅在你主动填写正数硬上限时才按硬顶裁剪，且该硬顶不与目标水位联动抬高。结束 / 异常会通知。</div>
+      <div class="hint" style="margin:4px 0 2px">行车与泊车「质检中」<b>合计</b> ≤（目标水位 − 每批数量）时守护才补领（默认合计 ≤100 才领）；按选中的车型与范围取数，上一批未到账时按在途量不重复补。硬上限默认 <b>0 = 不限制总量</b>，如需封顶可填正数。<b>这里的目标水位只作用于「补到账号质检总量」和水位守护；上方「直接领取」不会因为达到目标水位被拦截</b>，手动仅在你主动填写正数硬上限时才按硬顶裁剪，且该硬顶不与目标水位联动抬高。结束 / 异常会通知。</div>
       <div class="row" style="margin-top:0;flex-wrap:wrap">
         <button id="claimGuardStart" class="primary" type="button">开启水位守护</button>
         <button id="claimGuardStop" type="button" disabled>停止守护</button>
@@ -397,7 +397,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "330";
+    var v = "331";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
