@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.14正式版";
+  const VERSION = "3.0.15正式版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -226,6 +226,18 @@
   const linkOf = x => x.datasetId
     ? `https://sacp.seres.cn/vector/?dataId=${x.datasetId}&sourceType=Train&mode=View&specVersionCode=${/DRIVING/i.test(x.taskTypeCode || "") ? "OCC_DRIVING_PRELABEL_TRAIN_1.0.0" : "OCC_PRELABEL_TRAIN_1.0.0"}`
     : "";
+  // 质检取数任务类型：主筛选走服务端 taskTypeCode（单值字符串，传数组会 500；编码与领取/本人余量一致）。
+  // taskKindOf 仅用于首页采样校验服务端是否真按类型返回，以及摘要展示，不再拿它本地过滤全量数据。
+  const QUALITY_TYPE_CODE = { driving: "OCC_DRIVING_PRELABEL", parking: "OCC_PRELABEL" };
+  function taskKindOf(x) {
+    const s = `${(x && x.taskTypeCode) || ""} ${(x && x.taskTypeName) || ""}`;
+    if (/DRIVING|行车/i.test(s)) return "driving";
+    if (/OCC_PRELABEL|PARKING|泊车/i.test(s)) return "parking";
+    return "other";
+  }
+  function taskFilterLabel(f) {
+    return f === "driving" ? "仅行车" : f === "parking" ? "仅泊车" : "全部类型";
+  }
   const parseDay = s => {
     const p = String(s || "").split(/[-\/]/).map(Number);
     if (p.length !== 3 || p.some(isNaN)) return null;
@@ -344,8 +356,11 @@
   function setAcctOpen(open) {
     const detail = $("acctDetail");
     const btn = $("acctToggle");
+    const box = $("acctBox");
     if (detail) detail.hidden = !open;
     if (btn) btn.textContent = open ? "收起" : "查看";
+    // 获取/复制失败等需要展开输入框时，连带打开右上角账号浮层
+    if (open && box) box.hidden = false;
   }
   function renderAcct() {
     const box = $("acctBox");
@@ -371,6 +386,14 @@
       }
     }
     if (cp) cp.disabled = !t;
+    const chip = $("acctChip");
+    const chipName = $("acctChipName");
+    if (chip) {
+      chip.classList.toggle("on", !!t);
+      chip.classList.toggle("need", !t);
+      chip.title = !t ? "点击获取或粘贴 TOKEN" : (emp ? ("工号 " + emp) : "账号与 TOKEN");
+    }
+    if (chipName) chipName.textContent = !t ? "未登录" : (name || "TOKEN");
   }
 
   function setMsg(text, cls) {
@@ -379,11 +402,11 @@
     el.className = cls || "";
   }
 
-  async function pullPage(token, p, statusList) {
+  async function pullPage(token, p, statusList, taskTypeCode) {
     const res = await callApi({
       url: CFG.api || DEFAULT_CONFIG.api,
       token, method: "POST",
-      body: { ...BASE_BODY, pageSize: CFG.pageSize || DEFAULT_CONFIG.pageSize, qualityStatusList: statusList, pageNo: p }
+      body: { ...BASE_BODY, taskTypeCode: taskTypeCode || null, pageSize: CFG.pageSize || DEFAULT_CONFIG.pageSize, qualityStatusList: statusList, pageNo: p }
     });
     if (res.status === 401) throw new Error("401：" + tokenAuthHint(token));
     if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
@@ -538,6 +561,7 @@
   async function pullAll(token, statusList, stopBefore, opts) {
     const maxCount = (opts && opts.maxCount) || 0;
     const isMatch = (opts && opts.isMatch) || null;
+    const taskTypeCode = (opts && opts.taskTypeCode) || null;
     const seenM = new Set();
     let matched = 0;
     const countMatch = (lst) => {
@@ -548,7 +572,7 @@
         if (isMatch(x)) { seenM.add(k); matched++; }
       }
     };
-    const d0 = await pullPage(token, 1, statusList);
+    const d0 = await pullPage(token, 1, statusList, taskTypeCode);
     const total = d0.total != null ? d0.total : null;
     const pages = d0.pages ? Number(d0.pages) : (total != null ? Math.ceil(total / (CFG.pageSize || DEFAULT_CONFIG.pageSize)) : 1);
     const all = (d0.list || []).slice();
@@ -565,7 +589,7 @@
     } else {
       for (let p = 2; p <= pages; p++) {
         $("pullMsg").textContent = `拉取中… 第 ${p}/${pages} 页（已 ${all.length} 条）`;
-        const lst = (await pullPage(token, p, statusList)).list || [];
+        const lst = (await pullPage(token, p, statusList, taskTypeCode)).list || [];
         if (!lst.length) break;
         all.push(...lst);
         countMatch(lst);
@@ -798,6 +822,24 @@
       if (open) { const ta = $("token"); if (ta) ta.focus(); }
     });
   }
+  // 顶部胶囊：点开/收起账号浮层；点击浮层外部关闭（浮层内部操作不关闭）
+  const acctChipBtn = $("acctChip");
+  if (acctChipBtn) {
+    acctChipBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const box = $("acctBox");
+      if (!box) return;
+      box.hidden = !box.hidden;
+      acctChipBtn.setAttribute("aria-expanded", box.hidden ? "false" : "true");
+    });
+    document.addEventListener("pointerdown", (e) => {
+      const box = $("acctBox");
+      if (!box || box.hidden) return;
+      if (box.contains(e.target) || acctChipBtn.contains(e.target)) return;
+      box.hidden = true;
+      acctChipBtn.setAttribute("aria-expanded", "false");
+    });
+  }
   const acctCopyBtn = $("acctCopy");
   if (acctCopyBtn) {
     acctCopyBtn.addEventListener("click", async () => {
@@ -858,9 +900,12 @@
       const matchDone = x => [2, 3, 6].includes(Number(x.qualityStatus)) && x.finishTime != null && x.finishTime >= mStart && x.finishTime <= mEnd && withinTime(x.finishTime, fromMin, toMin);
       const matchZj = x => Number(x.qualityStatus) === 1 && withinTime(x.claimTime, fromMin, toMin);
       const matchFj = x => Number(x.qualityStatus) === 4 && withinTime(x.claimTime, fromMin, toMin);
+      const typeFilter = ($("taskTypeFilter") && $("taskTypeFilter").value) || "";
+      const typeCode = QUALITY_TYPE_CODE[typeFilter] || null;
+      // 类型已由服务端 taskTypeCode 过滤，返回行即目标类型；本地只保留日期/时段/状态匹配与数量早停。
       const isMatch = modes.includes("all") ? matchAll : x => (modes.includes("done") && matchDone(x)) || (modes.includes("zj") && matchZj(x)) || (modes.includes("fj") && matchFj(x));
       const maxCount = limitCount();
-      const res = await pullAll(token, statusList, earlyStop && dd ? dayStart(dd) : null, { maxCount, isMatch });
+      const res = await pullAll(token, statusList, earlyStop && dd ? dayStart(dd) : null, { maxCount, isMatch, taskTypeCode: typeCode });
       const all = res.list;
       const scoped = [];
       const seen = new Set();
@@ -890,8 +935,17 @@
       const matchedTotal = scoped.length;
       if (maxCount && scoped.length > maxCount) scoped.length = maxCount;
       const limitNote = maxCount ? `；数量上限前 ${maxCount} 条（符合条件共 ${matchedTotal} 条，${res.cutByCount ? "凑够即停未多翻" : "已拉完"}）` : "";
-      const head = `服务端状态=${statusList ? JSON.stringify(statusList) : "全部"}，updateTime 倒序翻 ${res.pagesFetched} 页${res.earlyStopped ? (res.cutByCount ? "凑够数量后早停" : "后早停") : ""}，共取回 ${all.length} 条${limitNote}`;
-      const summaryNote = `${notes.join(" ｜ ")}　（${head}）`;
+      const head = `服务端状态=${statusList ? JSON.stringify(statusList) : "全部"}，任务类型=${typeCode || "全部"}，updateTime 倒序翻 ${res.pagesFetched} 页${res.earlyStopped ? (res.cutByCount ? "凑够数量后早停" : "后早停") : ""}，共取回 ${all.length} 条${limitNote}`;
+      const typeTag = typeFilter ? `【任务类型：${taskFilterLabel(typeFilter)}】` : "";
+      // 采样校验：选了类型且服务端有返回，但前 50 条没有一条像目标类型，多半是 taskTypeCode 未被该状态接口识别或编码不符。
+      let typeWarn = "";
+      if (typeFilter && typeCode && Array.isArray(all) && all.length) {
+        const sample = all.slice(0, 50);
+        if (!sample.some(x => taskKindOf(x) === typeFilter)) {
+          typeWarn = `⚠️ 前 ${sample.length} 条均不像「${taskFilterLabel(typeFilter)}」，服务端可能未按 taskTypeCode=${typeCode} 过滤，请核对请求参数；`;
+        }
+      }
+      const summaryNote = `${typeWarn}${typeTag}${notes.join(" ｜ ")}　（${head}）`;
       MODES = modes;
       PULL_DATE = pdate;
       PULL_LIMIT = maxCount;
@@ -913,16 +967,19 @@
     }
   });
 
-  // 拉取内容互斥：勾「全部状态」→ 其它取消；勾其它 → 「全部状态」取消
+  // 拉取内容互斥（按作业口径）：「完成」「全部状态」是单独模式，各自与其它项互斥；
+  // 「质检中」「待复检」可多选共存。取消勾选时不强制补选，点「拉取」再校验至少一项。
   $("modeBox").addEventListener("change", (e) => {
     const t = e.target;
-    if (!t || t.name !== "mode") return;
-    if (t.value === "all" && t.checked) {
-      document.querySelectorAll('#modeBox input[name="mode"]').forEach(i => { if (i.value !== "all") i.checked = false; });
-    } else if (t.value !== "all" && t.checked) {
-      const all = document.querySelector('#modeBox input[name="mode"][value="all"]');
-      if (all) all.checked = false;
-    }
+    if (!t || t.name !== "mode" || !t.checked) return;
+    const clearModes = (vals) => {
+      document.querySelectorAll('#modeBox input[name="mode"]').forEach(i => {
+        if (vals.includes(i.value)) i.checked = false;
+      });
+    };
+    if (t.value === "all") clearModes(["done", "zj", "fj"]);
+    else if (t.value === "done") clearModes(["zj", "fj", "all"]);
+    else if (t.value === "zj" || t.value === "fj") clearModes(["done", "all"]);
   });
 
   $("statusFilter").addEventListener("change", renderPreview);
@@ -984,6 +1041,11 @@
     document.addEventListener("pointerdown", (e) => { if (d.open && !d.contains(e.target)) d.open = false; });
     update();
   }
+  // 顶部版本号自动跟随代码 VERSION，避免 index.html 写死导致发版后标题仍停在旧版
+  (function renderVerTag() {
+    const el = $("verTag");
+    if (el) el.textContent = "v" + VERSION.replace(/(先行版|正式版)$/, " $1");
+  })();
   enhanceDropdown($("modeBox"), "multi");
   enhanceDropdown($("statusFilter"), "multi");
   enhanceDropdown($("fmtOpts"), "single");
@@ -1076,7 +1138,10 @@
   // ---------- 预刷数据集直接领取（批量，行车集 / 泊车集） ----------
   const CLAIM_TYPES = {
     driving: { name: "行车集", full: "行车OCC真值预刷训练", code: "OCC_DRIVING_PRELABEL", keyword: "行车" },
-    parking: { name: "泊车集", full: "泊车OCC真值预刷训练", code: "OCC_PRELABEL", keyword: "泊车" }
+    parking: { name: "泊车集", full: "泊车OCC真值预刷训练", code: "OCC_PRELABEL", keyword: "泊车" },
+    // 总池：虚拟合并池，不用 datasetTypeCode=null 拉混合列表；由 queryClaimTotal/fetchClaimItems 分别精确查行车、泊车后合并。
+    // 提交接口只按 datasetIds 领取、不带类型，因此两类 id 可在同一批内提交。
+    all: { name: "总池", full: "行车+泊车", code: null, keyword: "" }
   };
   let CLAIM_PENDING = null;
   let CLAIM_TYPE = "driving";
@@ -1087,12 +1152,9 @@
   let CLAIM_AUTO_RUNNING = false;
   let CLAIM_AUTO_STOP = false;
   let CLAIM_COUNTS_LOADED = false; // 首次切到「数据领取」面板才查库存，加快弹窗打开
-  // 本次运行内被服务端拒绝（质检中/已被领等）的数据集 id，刷新候选后不再捞，避免反复撞同一条
+  // 本次运行内候选拉取需跳过的 id：被服务端拒绝（质检中/已被领等）的坏 id，
+  // 以及已收到 code=0 确认的 id（防库存/列表延迟时又被捞回重复提交）。每次手动/自动/守护启动时清空。
   const CLAIM_SKIP_IDS = new Set();
-  // 紧急停用开关（正式版）：自动领取循环 / 水位守护 / 后台挂机统一禁用，手动「直接领取」不受影响。
-  // 恢复时改 false、解除按钮 disabled 与维护红条并升缓存号重新发版；已打开的旧挂机窗需手动关闭。
-  const AUTO_CLAIM_DISABLED = true;
-  const AUTO_DISABLE_MSG = "自动领取、水位守护和后台挂机因问题临时停用，手动「直接领取」仍可使用；恢复时间另行通知。";
   const CLAIM_AUTO_KEY = "sacp_claim_auto";
   // 手动领取防重入；提交结果未知（超时/网络/5xx 等）时熔断，需人工核对台账后解锁，避免盲目重复领取
   let CLAIM_MANUAL_BUSY = false;
@@ -1173,7 +1235,7 @@
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
   function syncClaimAuthUI() {
     const running = CLAIM_AUTO_RUNNING;
-    ["claimAutoStart", "claimGuardStart"].forEach(id => { const b = $(id); if (b) b.disabled = running || AUTO_CLAIM_DISABLED; });
+    ["claimAutoStart", "claimGuardStart"].forEach(id => { const b = $(id); if (b) b.disabled = running; });
     ["claimAutoStop", "claimGuardStop"].forEach(id => { const b = $(id); if (b) b.disabled = !running; });
   }
   function setClaimControlsDisabled(disabled) {
@@ -1192,12 +1254,6 @@
   function claimScopeVal() {
     const r = document.querySelector('#claimScopeBox input[name="claimScope"]:checked');
     return normalizeClaimScope(r ? r.value : "0");
-  }
-  function claimScopeName(scope) {
-    const s = normalizeClaimScope(scope);
-    if (s === "45") return "待复检（4/5）";
-    if (s === "all") return "全部可领（0/4/5）";
-    return "待质检（0）";
   }
   function claimListUrl() {
     const apis = CFG.claimListApis || DEFAULT_CONFIG.claimListApis;
@@ -1220,14 +1276,40 @@
     };
   }
   function isItemOfType(x, typeKey) {
+    if (typeKey === "all") return isItemOfType(x, "driving") || isItemOfType(x, "parking");
     const info = CLAIM_TYPES[typeKey];
     if (!info || !x) return false;
-    if (x.datasetTypeCode && String(x.datasetTypeCode) === info.code) return true;
-    return String(x.datasetTypeName || "").includes(info.keyword);
+    // 有类型编码时只认精确编码；不能在编码不匹配时再用名称兜底，否则“C泊车地图预测”等含“泊车”的其他类型会被误纳。
+    if (x.datasetTypeCode) return String(x.datasetTypeCode) === info.code;
+    // 仅当列表不返回编码时，才要求名称同时含 OCC 与 行车/泊车 关键字（排除地图 / DLP / 相机遮挡等）。
+    const name = String(x.datasetTypeName || "");
+    return /OCC/i.test(name) && name.includes(info.keyword);
   }
   async function queryClaimTotal(token, typeKey, scope) {
+    if (typeKey === "all") {
+      const [d, p] = await Promise.all([
+        queryClaimTotal(token, "driving", scope),
+        queryClaimTotal(token, "parking", scope)
+      ]);
+      // 总池查询本就拿到两个精确库存，顺手回填卡片，避免领取过程中行车 / 泊车卡仍为 --
+      CLAIM_COUNTS.driving = d;
+      CLAIM_COUNTS.parking = p;
+      return d + p;
+    }
     const j = await sacpPost(token, claimListUrl(), claimListBody(scope, typeKey, 1, 1));
     return Number((j.data || {}).total) || 0;
+  }
+  // 总池按行车 / 泊车实时库存比例分配本次条数；一池容量不足时把缺口让给另一池，保证不超库存且尽量凑满。
+  function allocClaimNeed(need, totalD, totalP) {
+    const capD = Math.max(0, Math.floor(Number(totalD) || 0));
+    const capP = Math.max(0, Math.floor(Number(totalP) || 0));
+    const n = Math.max(0, Math.min(Math.floor(Number(need) || 0), capD + capP));
+    if (n <= 0) return { d: 0, p: 0 };
+    let d = Math.min(capD, Math.floor(n * capD / (capD + capP)));
+    let p = Math.min(capP, n - d);
+    d = Math.min(capD, d + (n - d - p)); // 泊车不足的缺口转给行车
+    p = Math.min(capP, n - d);           // 再校正一次，避免浮点 / 取整残留
+    return { d, p };
   }
   // 以库存中间点为基准，先取中间，再向左、向右交替扩散；避免一上来就扫最前面那批
   function centerClaimOrder(total, index) {
@@ -1247,6 +1329,34 @@
   }
   // 跨页从中间向两侧凑够 need 条（每页最多 500）；只收当前分类的数据，避免分类筛选失效时领错
   async function fetchClaimItems(token, typeKey, scope, need, totalHint) {
+    if (typeKey === "all") {
+      // 总池：分别精确拉行车 / 泊车，按库存配额取中段候选，再合并 id；
+      // 不再用 datasetTypeCode=null 的混合列表，避免把地图 / DLP / 相机等其他预刷类型纳入提交。
+      let td = 0, tp = 0;
+      try {
+        [td, tp] = await Promise.all([
+          queryClaimTotal(token, "driving", scope),
+          queryClaimTotal(token, "parking", scope)
+        ]);
+      } catch (e) { td = 0; tp = 0; }
+      const needAll = Math.max(1, Math.floor(Number(need) || 1));
+      const q = allocClaimNeed(needAll, td, tp);
+      const emptyPage = (t) => Promise.resolve({ items: [], total: t, range: { whole: true, center: 0, start: 0, end: 0 } });
+      const [rd, rp] = await Promise.all([
+        q.d > 0 ? fetchClaimItems(token, "driving", scope, q.d, td) : emptyPage(td),
+        q.p > 0 ? fetchClaimItems(token, "parking", scope, q.p, tp) : emptyPage(tp)
+      ]);
+      const merged = new Map();
+      rd.items.concat(rp.items).forEach(x => {
+        if (x && x.id != null && !merged.has(String(x.id))) merged.set(String(x.id), x);
+      });
+      const items = [...merged.values()].slice(0, needAll);
+      return {
+        items,
+        total: td + tp,
+        range: { whole: needAll >= td + tp, center: 0, start: 0, end: items.length }
+      };
+    }
     const pageSize = Math.min(500, Math.max(1, Number(CFG.claimPageSize) || DEFAULT_CONFIG.claimPageSize));
     const needN = Math.max(1, Math.floor(Number(need) || 1));
     let total = Math.max(0, Math.floor(Number(totalHint) || 0));
@@ -1313,7 +1423,8 @@
         if (!/^(401|403|HTTP \d)/.test(msg) && isRejectableClaim(msg)) {
           const m = String(msg).match(/(\d{10,})/);
           if (m) CLAIM_SKIP_IDS.add(m[1]);
-          chunk.forEach(id => rejected.push(String(id)));
+          // 整批按不可领处理：全部 id 记入跳过集合，避免下一轮又从延迟列表里捞到同一批
+          chunk.forEach(id => { const sid = String(id); rejected.push(sid); CLAIM_SKIP_IDS.add(sid); });
           lastMsg = msg;
           continue;
         }
@@ -1332,6 +1443,8 @@
         throw err;
       }
       done += chunk.length;
+      // 已确认成功的 id 本轮不再作为候选重复提交（库存扣减/列表刷新可能延迟）
+      chunk.forEach(id => CLAIM_SKIP_IDS.add(String(id)));
       batches++;
     }
     return { done, batches, rejected, msg: lastMsg };
@@ -1341,10 +1454,15 @@
     const box = $("claimConfirm");
     if (box) box.hidden = true;
   }
+  function claimTotalPair() {
+    const d = CLAIM_COUNTS.driving, p = CLAIM_COUNTS.parking;
+    return (d == null || p == null) ? null : d + p;
+  }
   function renderClaimCounts() {
-    const cd = $("cntDriving"), cp = $("cntParking");
+    const cd = $("cntDriving"), cp = $("cntParking"), ca = $("cntAll");
     if (cd) cd.textContent = "可用 " + (CLAIM_COUNTS.driving == null ? "--" : CLAIM_COUNTS.driving) + " 条";
     if (cp) cp.textContent = "可用 " + (CLAIM_COUNTS.parking == null ? "--" : CLAIM_COUNTS.parking) + " 条";
+    if (ca) { const tot = claimTotalPair(); ca.textContent = "可用 " + (tot == null ? "--" : tot) + " 条"; }
   }
   async function refreshClaimCounts(silent) {
     if (CLAIM_COUNT_BUSY) return false;
@@ -1369,7 +1487,7 @@
       CLAIM_COUNTS_LOADED = true;
       renderClaimCounts();
       $("claimPoolInfo").textContent = "库存更新 " + new Date().toLocaleTimeString();
-      if (!silent) claimSetMsg(`库存已更新：行车集 ${d} 条，泊车集 ${p} 条`, "ok");
+      if (!silent) claimSetMsg(`库存已更新：行车集 ${d} 条，泊车集 ${p} 条，总池合计 ${d + p} 条`, "ok");
       return true;
     } catch (e) {
       CLAIM_COUNTS_LOADED = false;
@@ -1395,8 +1513,10 @@
   }
   function syncClaimPresets() {
     const n = parseInt($("claimCount").value, 10);
+    // target=补到账号质检总量时，100/200/500 仅服务于手动与按条数模式，不显示选中态（输入框数值保留）
+    const isTarget = autoGoalValue() === "target";
     document.querySelectorAll("#claimPresets .claim-preset").forEach(b => {
-      b.classList.toggle("active", Number(b.getAttribute("data-n")) === n);
+      b.classList.toggle("active", !isTarget && Number(b.getAttribute("data-n")) === n);
     });
   }
   function setClaimCount(n) {
@@ -1427,12 +1547,18 @@
   $("claimTypeBox").addEventListener("click", (e) => {
     const btn = e.target && e.target.closest ? e.target.closest(".claim-type") : null;
     if (!btn) return;
-    CLAIM_TYPE = btn.getAttribute("data-type") === "parking" ? "parking" : "driving";
+    const t = btn.getAttribute("data-type");
+    CLAIM_TYPE = (t === "parking" || t === "all") ? t : "driving";
     document.querySelectorAll("#claimTypeBox .claim-type").forEach(b => b.classList.toggle("active", b === btn));
     resetClaimConfirm();
     claimSetMsg("");
-    const c = CLAIM_COUNTS[CLAIM_TYPE];
-    $("claimPoolInfo").textContent = c == null ? "" : `${CLAIM_TYPES[CLAIM_TYPE].name}可用 ${c} 条`;
+    if (CLAIM_TYPE === "all") {
+      const tot = claimTotalPair();
+      $("claimPoolInfo").textContent = tot == null ? "" : `总池（行车+泊车）可用 ${tot} 条`;
+    } else {
+      const c = CLAIM_COUNTS[CLAIM_TYPE];
+      $("claimPoolInfo").textContent = c == null ? "" : `${CLAIM_TYPES[CLAIM_TYPE].name}可用 ${c} 条`;
+    }
   });
 
   $("claimRefresh").addEventListener("click", () => { refreshClaimCounts(false); });
@@ -1441,6 +1567,11 @@
     const btn = e.target && e.target.closest ? e.target.closest(".claim-preset") : null;
     if (!btn) return;
     setClaimCount(Number(btn.getAttribute("data-n")) || 100);
+    // 点快捷数量即按条数领取：自动切到 amount 口径，syncAutoGoalUI 会刷新按钮文案与预设高亮
+    const amountRadio = document.querySelector("input[name='claimAutoGoal'][value='amount']");
+    if (amountRadio && !amountRadio.checked) amountRadio.checked = true;
+    syncAutoGoalUI();
+    saveAutoGoalPref();
     claimSetMsg("");
   });
 
@@ -1463,6 +1594,7 @@
     if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); resetClaimConfirm(); return; }
     if (CLAIM_MANUAL_BUSY) return; // 防连点/多入口并发重复提交
     CLAIM_MANUAL_BUSY = true;
+    CLAIM_SKIP_IDS.clear(); // 一次新的手动任务重新评估候选（上一轮跳过/已领集合不跨任务残留）
     $("claimConfirmBtn").disabled = true;
     $("claimBtn").disabled = true;
     $("claimRefresh").disabled = true;
@@ -1521,9 +1653,14 @@
         throw e0;
       }
       try {
-        const other = p.type === "driving" ? "parking" : "driving";
-        CLAIM_COUNTS[other] = await queryClaimTotal(token, other, p.scope);
-        renderClaimCounts();
+        if (p.type === "all") {
+          // 总池执行中用的是混合列表回查；结束后静默把行车/泊车两个卡片分别校准
+          await refreshClaimCounts(true);
+        } else {
+          const other = p.type === "driving" ? "parking" : "driving";
+          CLAIM_COUNTS[other] = await queryClaimTotal(token, other, p.scope);
+          renderClaimCounts();
+        }
       } catch (e) {}
       $("claimPoolInfo").textContent = `${info.name}可用 ${after != null ? after : (CLAIM_COUNTS[p.type] == null ? "--" : CLAIM_COUNTS[p.type])} 条`;
       const clampTip = p.requested > got ? `（申请 ${p.requested} 条，受库存${p.cap > 0 ? "或账号硬上限" : ""}按实领 ${got}）` : "";
@@ -1561,7 +1698,9 @@
     if (t) t.disabled = goal !== "target";
     // v3.0.12：按条数模式不再有独立输入框，总条数与手动共用 #claimCount，这里只切换启动按钮文案。
     const startBtn = $("claimAutoStart");
-    if (startBtn) startBtn.textContent = goal === "amount" ? "开始按条数领取" : "开始补到目标";
+    if (startBtn) startBtn.textContent = goal === "amount" ? "开始按条数领取" : "开始补到质检总量";
+    // 口径切换后同步快捷数量高亮（target 全灭、amount 按当前值高亮）
+    syncClaimPresets();
   }
   function saveAutoGoalPref() {
     try {
@@ -1578,6 +1717,7 @@
   function readAutoClaimForm() {
     const token = getToken();
     if (!token) return { error: "请先粘贴或自动获取 TOKEN" };
+    if (CLAIM_TYPE === "all") return { error: "总池（行车+泊车）目前支持上方手动「直接领取」；自动补到账号质检总量 / 按条数领取请先选择行车集或泊车集。" };
     const lim = claimLimits(); // high 与「自动水位」共用；cap=0 不封顶
     const goal = autoGoalValue();
     // v3.0.12：按条数总目标与手动「直接领取」共用 #claimCount；count 仍是每轮提交基准（接口单批上限内）。
@@ -1619,12 +1759,6 @@
   }
 
   async function runAutoClaim() {
-    if (AUTO_CLAIM_DISABLED) {
-      CLAIM_AUTO_RUNNING = false;
-      claimAutoSetMsg(AUTO_DISABLE_MSG, "err");
-      try { syncClaimAuthUI(); } catch (e) {}
-      return;
-    }
     const form = readAutoClaimForm();
     if (form.error) {
       claimAutoSetMsg(form.error, "err");
@@ -1638,6 +1772,7 @@
     CLAIM_AUTO_RUNNING = true;
     CLAIM_AUTO_STOP = false;
     CLAIM_LAST_NAMES = [];
+    CLAIM_SKIP_IDS.clear(); // 一次新的自动运行重新评估候选；运行中的重试不清，避免反复撞同一批
     CLAIM_BG.endReason = "";
     CLAIM_BG.mode = "count";
     bgSync({
@@ -1798,30 +1933,28 @@
           await sleep(500);
           continue;
         }
-        const names = r.items.map(x => x.name).filter(Boolean);
-        const res = await submitClaim(token, r.items.map(x => x.id));
-        if (res.rejected && res.rejected.length) {
-          // 业务拒绝（质检中/已被领等）：不记累计，刷新候选后继续重试；坏 id 已在 submitClaim 内入黑名单
-          stale++;
-          if (!waiting) { waiting = true; waitSince = Date.now(); }
-          const waitSec = Math.floor((Date.now() - waitSince) / 1000);
-          claimAutoSetMsg(`部分数据被拒（${res.rejected.length} 条：${res.msg || "当前状态不可领"}），已刷新库存重试 ${waitSec}s；不会自动停止，可点「停止」结束。`);
-          await sleep(500);
-          continue;
-        }
+        const submitIds = r.items.map(x => x.id);
+        const res = await submitClaim(token, submitIds);
+        const rejectedIds = new Set((res.rejected || []).map(String));
+        const rejectedN = rejectedIds.size;
+        // 计数一律以服务端 code=0 确认数 res.done 为准。提交后库存/列表/从库可能延迟，
+        // 不能用“前后库存差”把已确认批次钳成 0：否则累计不涨、末批不收窄，会反复按整批领取，
+        // 表现为提示只领了一批、实际到账数千，且界面一直停在“库存未扣除”的等待态。
+        const delta = Math.max(0, Number(res.done) || 0);
         let after = null;
         try { after = await queryClaimTotal(token, type, scope); } catch (e) {}
-        let delta = res.done;
         if (after != null) {
-          delta = Math.max(0, Math.min(res.done, total - after));
           CLAIM_COUNTS[type] = after; renderClaimCounts();
         }
         if (delta <= 0) {
           stale++;
           if (!waiting) { waiting = true; waitSince = Date.now(); }
           const waitSec = Math.floor((Date.now() - waitSince) / 1000);
-          claimAutoSetMsg(`提交后库存暂未扣除（后端延迟或数据被抢），持续等待中 ${waitSec}s（${progressCtx}）；不会自动停止，可点「停止」结束。`);
-          await sleep(500);
+          const reason = rejectedN
+            ? `本批 ${rejectedN} 条当前不可领（质检中/已被他人领取等），已跳过并刷新候选`
+            : `本批未收到成功确认（库存统计延迟或候选状态已变化）`;
+          claimAutoSetMsg(`${reason}，持续重试 ${waitSec}s（${progressCtx}）；不会自动停止，可点「停止」结束。`);
+          await sleep(rejectedN ? 800 : 500);
           continue;
         }
         stale = 0;
@@ -1831,23 +1964,28 @@
         inflight += delta;
         round++;
         bgSync({ accumulated, round });
-        CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(names);
+        // 复制名称只保留服务端确认成功的项，被拒 id 对应的名称不计入
+        const okNames = r.items
+          .filter(x => x && x.name && !rejectedIds.has(String(x.id)))
+          .map(x => x.name);
+        CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(okNames);
 
-        if (names.length) {
+        if (okNames.length) {
           $("claimCopyRow").hidden = false;
           $("claimCopyNames").textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
           $("claimCopyMsg").textContent = "";
         }
 
+        const rejectTip = rejectedN ? `；另有 ${rejectedN} 条不可领已跳过` : "";
         let progressText;
         if (fastAccum) {
           progressText = goal === "amount"
-            ? `第 ${round} 轮领取 ${delta} 条，本次累计 ${accumulated}/${totalWanted}`
-            : `第 ${round} 轮领取 ${delta} 条，已补 ${accumulated}/${totalWanted}（${baseMine} → 目标 ${high}）`;
+            ? `第 ${round} 轮领取 ${delta} 条，本次累计 ${accumulated}/${totalWanted}${rejectTip}`
+            : `第 ${round} 轮领取 ${delta} 条，已补 ${accumulated}/${totalWanted}（${baseMine} → 目标 ${high}）${rejectTip}`;
         } else {
           progressText = goal === "amount"
-            ? `第 ${round} 轮领取 ${delta} 条，本次累计 ${accumulated}/${amount}`
-            : `第 ${round} 轮领取 ${delta} 条，账号合计 ${mine}${inflight > 0 ? `+在途${inflight}` : ""}（预估 ${mine + inflight}/${high}${cap > 0 ? `，硬顶 ${cap}` : ""}），本次累计 ${accumulated}`;
+            ? `第 ${round} 轮领取 ${delta} 条，本次累计 ${accumulated}/${amount}${rejectTip}`
+            : `第 ${round} 轮领取 ${delta} 条，账号合计 ${mine}${inflight > 0 ? `+在途${inflight}` : ""}（预估 ${mine + inflight}/${high}${cap > 0 ? `，硬顶 ${cap}` : ""}），本次累计 ${accumulated}${rejectTip}`;
         }
         claimAutoSetMsg(progressText, "ok");
 
@@ -1862,7 +2000,13 @@
       if (CLAIM_AUTO_STOP) claimAutoSetMsg(`已停止，本次累计领取 ${accumulated} 条`, "");
     } catch (e) {
       CLAIM_BG.endReason = "error";
-      claimAutoSetMsg("自动补领失败：" + (e && e.message ? e.message : e), "err");
+      if (e && e.claimUnknown) {
+        // 超时/5xx/未知 code：服务端可能已受理，自动路径同样立即停止，不重试，提示人工核对台账
+        CLAIM_NEED_RECONCILE = true;
+        claimAutoSetMsg("⚠ 提交结果未知，已停止且不会自动重试：" + (e.message || e) + "。请先到 SACP 核对实际到账数量，切勿直接重新开始，避免重复领取。", "err");
+      } else {
+        claimAutoSetMsg("自动补领失败：" + (e && e.message ? e.message : e), "err");
+      }
     } finally {
       const bgStatus = CLAIM_BG.endReason || (CLAIM_AUTO_STOP ? "stopped" : "stopped");
       CLAIM_AUTO_RUNNING = false;
@@ -1881,6 +2025,7 @@
   function readGuardForm() {
     const token = getToken();
     if (!token) return { error: "请先粘贴或自动获取 TOKEN" };
+    if (CLAIM_TYPE === "all") return { error: "水位守护按行车/泊车分别监控，请先选择具体分类；总池可用于手动直接领取。" };
     const high = parseInt($("guardHigh").value, 10);
     const batch = parseInt($("guardBatch").value, 10);
     const intervalSec = parseInt($("guardInterval").value, 10);
@@ -1925,7 +2070,7 @@
     return { high, cap };
   }
   // 手动「直接领取」专用：只认用户在「硬上限」里显式填写的正数。
-  // 不读目标水位 high，也不做 cap=max(cap,high) 兜底，因此下方“补到目标总量/目标水位”
+  // 不读目标水位 high，也不做 cap=max(cap,high) 兜底，因此下方“补到账号质检总量/目标水位”
   // 填多少都不会拦截上方手动领取；cap=0/留空/非法一律不限制、不查账号合计。
   function readManualCap() {
     const el = $("guardCap");
@@ -1963,12 +2108,6 @@
     });
   }
   async function runGuardClaim(cfg0) {
-    if (AUTO_CLAIM_DISABLED) {
-      CLAIM_AUTO_RUNNING = false;
-      guardSetMsg(AUTO_DISABLE_MSG, "err");
-      try { syncClaimAuthUI(); } catch (e) {}
-      return;
-    }
     let token, cfg;
     if (cfg0 && cfg0.mode === "guard") {
       token = getToken();
@@ -1983,6 +2122,7 @@
     CLAIM_AUTO_RUNNING = true;
     CLAIM_AUTO_STOP = false;
     CLAIM_LAST_NAMES = [];
+    CLAIM_SKIP_IDS.clear(); // 一次新的守护运行重新评估候选
     CLAIM_BG.mode = "guard";
     CLAIM_BG.endReason = "";
     bgSync({ status: "running", mode: "guard", target: cfg.high, accumulated: 0, round: 0, msg: "水位守护启动…", cls: "" });
@@ -2119,7 +2259,7 @@
     const n = parseInt($("claimCount").value, 10);
     if (!(n > 0)) { claimSetMsg("领取数量必须是正整数", "err"); return; }
     const type = CLAIM_TYPE, info = CLAIM_TYPES[type], scope = claimScopeVal();
-    const cap = readManualCap(); // 手动与下方“补到目标总量/目标水位”完全无关，仅受显式正数硬上限约束
+    const cap = readManualCap(); // 手动与下方“补到账号质检总量/目标水位”完全无关，仅受显式正数硬上限约束
     resetClaimConfirm();
     $("claimBtn").disabled = true;
     claimSetMsg("正在核对" + info.name + "库存…");
@@ -2138,7 +2278,7 @@
         mineTotal = mine.total;
         room = Math.floor(cap - mine.total);
         if (room < 1) {
-          claimSetMsg(`账号合计 ${mine.total} 条已达你设置的硬上限 ${cap}，未提交。该限制只来自「硬上限」，与下方“补到目标总量/目标水位”无关；不需要封顶可把硬上限改为 0 后直接领取。`, "err");
+          claimSetMsg(`账号合计 ${mine.total} 条已达你设置的硬上限 ${cap}，未提交。该限制只来自「硬上限」，与下方“补到账号质检总量 / 目标水位”无关；不需要封顶可把硬上限改为 0 后直接领取。`, "err");
           return;
         }
       }
@@ -2170,7 +2310,6 @@
     claimSetMsg("已取消", "");
   });
   $("claimAutoStart").addEventListener("click", async () => {
-    if (AUTO_CLAIM_DISABLED) { claimAutoSetMsg(AUTO_DISABLE_MSG, "err"); return; }
     // 后台执行标签内，或未勾选后台挂机：走本页循环
     if (CLAIM_BG.isBgTab || !bgPrefOn()) { runAutoClaim(); return; }
     // 勾选后台挂机：校验后让扩展另开后台标签承接
@@ -2200,7 +2339,6 @@
 
   // 水位守护开始：同样支持后台标签 / 弹窗内两种运行方式
   $("claimGuardStart").addEventListener("click", async () => {
-    if (AUTO_CLAIM_DISABLED) { guardSetMsg(AUTO_DISABLE_MSG, "err"); return; }
     if (CLAIM_BG.isBgTab || !bgPrefOn()) { runGuardClaim(); return; }
     const form = readGuardForm();
     if (form.error) { guardSetMsg(form.error, "err"); return; }
@@ -2248,9 +2386,17 @@
     claimSetMsg("");
   });
   $("claimCount").addEventListener("input", () => {
+    // 用户手动输入有效条数即切到「按条数领」；程序化回填不触发 input，不会冲掉 target 模式
+    const v = parseInt($("claimCount").value, 10);
+    let switched = false;
+    if (Number.isFinite(v) && v > 0 && autoGoalValue() !== "amount") {
+      const amountRadio = document.querySelector("input[name='claimAutoGoal'][value='amount']");
+      if (amountRadio) { amountRadio.checked = true; switched = true; }
+      syncAutoGoalUI();
+    }
     syncClaimPresets();
     resetClaimConfirm();
-    try { if (autoGoalValue() === "amount") saveAutoGoalPref(); } catch (e) {}
+    try { if (switched || autoGoalValue() === "amount") saveAutoGoalPref(); } catch (e) {}
   });
   const claimAutoCb = $("claimAuto");
   if (claimAutoCb) {
@@ -2332,14 +2478,6 @@
     document.body.classList.add("claim-run");
     renderClaimRunStat();
     setInterval(renderClaimRunStat, 800);
-    if (AUTO_CLAIM_DISABLED) {
-      CLAIM_BG.endReason = "disabled";
-      const stopStat = $("claimRunStat");
-      if (stopStat) { stopStat.className = "end"; stopStat.textContent = "自动领取 / 水位守护已临时停用"; }
-      claimAutoSetMsg(AUTO_DISABLE_MSG, "err");
-      guardSetMsg(AUTO_DISABLE_MSG, "err");
-      return;
-    }
     const banner = $("claimBgBanner");
     if (banner) {
       banner.hidden = false;
@@ -2385,7 +2523,7 @@
       } else if (cfg.count) {
         $("claimCount").value = String(cfg.count); syncClaimPresets();
       }
-      // 自动领取口径：补到目标总量 / 按本次条数
+      // 自动领取口径：补到账号质检总量(target) / 按条数(amount)
       if (cfg.goal === "amount" || cfg.goal === "target") {
         const grb = document.querySelector(`input[name="claimAutoGoal"][value="${cfg.goal}"]`);
         if (grb) grb.checked = true;
@@ -2622,13 +2760,14 @@
     try { localStorage.setItem("sacp_active_panel", panelId); } catch (e) {}
     if (panelId === "panelClaim" && !CLAIM_COUNTS_LOADED) refreshClaimCounts(true);
   }
-  // 「更多功能」二级视图：menu=入口按钮，probe=无效数据筛选，guard=自动水位
+  // 「更多功能」二级视图：menu=入口按钮，probe=无效数据筛选，guard=自动水位，release=按名称释放
   function showMoreView(name) {
-    const menu = $("moreMenu"), probe = $("moreProbe"), guard = $("moreGuard");
+    const menu = $("moreMenu"), probe = $("moreProbe"), guard = $("moreGuard"), release = $("moreRelease");
     if (!menu) return;
     menu.hidden = name !== "menu";
     if (probe) probe.hidden = name !== "probe";
     if (guard) guard.hidden = name !== "guard";
+    if (release) release.hidden = name !== "release";
   }
   document.querySelectorAll("[data-more]").forEach(btn => {
     btn.addEventListener("click", () => showMoreView(btn.dataset.more));
@@ -2636,6 +2775,309 @@
   document.querySelectorAll("[data-more-back]").forEach(btn => {
     btn.addEventListener("click", () => showMoreView("menu"));
   });
+
+  // ---------- 更多功能：按数据集名称释放（仅本人质检中；手动预检 + 二次确认，不接自动/守护） ----------
+  const RELEASE_NAME_BATCH = 50;       // 名称较多时分组提交，保守控制单次 in 条件规模
+  const RELEASE_NAME_CHECK_LIMIT = 100; // 超过该数量不逐个核对 0 命中，只做合并预检
+  let releasePendingNames = null;      // 预检通过、等待确认的名称快照；改动文本即失效
+
+  function releaseApiUrl() {
+    return String(CFG.api || DEFAULT_CONFIG.api).replace(/\/page(?:\?.*)?$/, "/release-by-query");
+  }
+  // 质检分页与释放共用筛选 DTO；释放请求不带 pageNo/pageSize（与平台抓包一致）
+  function releaseQueryDTO(names) {
+    const dto = {};
+    Object.keys(BASE_BODY).forEach(k => {
+      if (k !== "pageNo" && k !== "pageSize") dto[k] = BASE_BODY[k];
+    });
+    dto.qualityStatusList = [1];
+    dto.datasetNameList = names;
+    return dto;
+  }
+  // 一行一个完整名称，也兼容逗号 / 分号 / 顿号 / 空白分隔；去包裹引号、去重保序
+  function parseReleaseNames(text) {
+    const out = [], seen = new Set();
+    String(text || "").split(/[\s,，;；、]+/).forEach(raw => {
+      const s = raw.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, "");
+      if (s && !seen.has(s)) { seen.add(s); out.push(s); }
+    });
+    return out;
+  }
+  async function releaseMapLimit(items, limit, worker) {
+    const ret = new Array(items.length);
+    let cursor = 0;
+    const runners = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+      while (cursor < items.length) { const i = cursor++; ret[i] = await worker(items[i], i); }
+    });
+    await Promise.all(runners);
+    return ret;
+  }
+  function releaseSetMsg(msg, kind) {
+    const el = $("releaseMsg");
+    if (!el) return;
+    el.textContent = msg || "";
+    el.style.color = kind === "err" ? "#b91c1c" : (kind === "ok" ? "#15803d" : "");
+  }
+  function releaseResetConfirm() {
+    releasePendingNames = null;
+    const row = $("releaseConfirmRow");
+    const pv = $("releasePreview");
+    if (row) row.hidden = true;
+    if (pv) { pv.hidden = true; pv.innerHTML = ""; }
+  }
+  // 预检核心：按名称数组查合并命中数，可选逐个核对 0 命中名称，渲染预览并放行二次确认。返回命中总数。
+  async function releaseRunCheck(names, opts) {
+    opts = opts || {};
+    const token = getToken();
+    const resultBox = $("releaseResult");
+    releaseResetConfirm();
+    if (resultBox) { resultBox.hidden = true; resultBox.innerHTML = ""; }
+    if (!token) { releaseSetMsg("请先粘贴或自动获取 TOKEN", "err"); return 0; }
+    if (!names || !names.length) { releaseSetMsg(opts.emptyMsg || "请先提供至少一个完整数据集名称", "err"); return 0; }
+    releaseSetMsg("正在查询质检中命中数量…");
+    try {
+      const j = await sacpPost(token, CFG.api, Object.assign(releaseQueryDTO(names), { pageNo: 1, pageSize: 1 }));
+      const total = Number((j.data || {}).total) || 0;
+      let zero = [], failed = 0;
+      if (!opts.skipZero && names.length <= RELEASE_NAME_CHECK_LIMIT) {
+        const stats = await releaseMapLimit(names, 4, async (nm) => {
+          try {
+            const rj = await sacpPost(token, CFG.api, Object.assign(releaseQueryDTO([nm]), { pageNo: 1, pageSize: 1 }));
+            return { name: nm, total: Number((rj.data || {}).total) || 0 };
+          } catch (e) { return { name: nm, error: true }; }
+        });
+        zero = stats.filter(s => !s.error && s.total === 0).map(s => s.name);
+        failed = stats.filter(s => s.error).length;
+      }
+      const pv = $("releasePreview");
+      if (pv) {
+        const html = [];
+        const lead = typeof opts.leadHtml === "function" ? opts.leadHtml(total, names) : "";
+        html.push(`<div style="font-weight:600">${lead || (`名称 ${names.length} 个，质检中命中 <span style="color:#b91c1c">${total}</span> 条。`)}</div>`);
+        if (zero.length) {
+          html.push(`<div style="color:#6b7280;margin-top:6px">以下 ${zero.length} 个名称当前没有质检中任务（可能已释放 / 已完成 / 名称不完整）：</div>`);
+          html.push(`<div style="max-height:120px;overflow:auto;margin-top:4px;padding:6px 8px;border:1px solid #eee;border-radius:8px;background:#fff;font:11px/1.6 ui-monospace,Menlo,Consolas,monospace;color:#6b7280;white-space:pre-wrap;word-break:break-all">${zero.map(esc).join("\n")}</div>`);
+        }
+        if (failed) html.push(`<div style="color:#b45309;margin-top:6px">${failed} 个名称单独核对失败，不影响按合并条件释放，以总命中数为准。</div>`);
+        if (!opts.skipZero && names.length > RELEASE_NAME_CHECK_LIMIT) html.push(`<div style="color:#6b7280;margin-top:6px">名称超过 ${RELEASE_NAME_CHECK_LIMIT} 个，未逐个核对未命中项，合并命中总数以上方为准。</div>`);
+        if (total <= 0) html.push(`<div style="color:#b91c1c;margin-top:6px">没有可释放的质检中数据，确认按钮不会启用。</div>`);
+        pv.innerHTML = html.join("");
+        pv.hidden = false;
+      }
+      const row = $("releaseConfirmRow");
+      const cb = $("releaseConfirmBtn");
+      if (total > 0) {
+        releasePendingNames = names;
+        if (row) row.hidden = false;
+        if (cb) { cb.disabled = false; cb.textContent = `确认释放 ${total} 条`; }
+        releaseSetMsg(opts.confirmHint || "请核对名称与命中数，确认后释放；释放不可撤销。", "");
+      } else {
+        if (row) row.hidden = true;
+        releaseSetMsg("未查询到质检中数据，无需释放。", "err");
+      }
+      return total;
+    } catch (e) {
+      releaseSetMsg("查询失败：" + (e && e.message ? e.message : e), "err");
+      return 0;
+    }
+  }
+  async function releaseCheck() {
+    const ta = $("releaseNames");
+    const names = parseReleaseNames(ta ? ta.value : "");
+    const btn = $("releaseCheckBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "查询中…"; }
+    try {
+      await releaseRunCheck(names, { emptyMsg: "请先粘贴至少一个完整数据集名称" });
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "查询质检中命中"; }
+    }
+  }
+
+  // ---- 按数量选取：拉本人质检中列表 → 过滤 / 抽样 → 复用名称预检与分组释放 ----
+  function releaseTypeCode(v) {
+    return v === "driving" ? "OCC_DRIVING_PRELABEL" : v === "parking" ? "OCC_PRELABEL" : null;
+  }
+  async function fetchReleasePool(token, typeCode) {
+    const pageSize = 200, maxPages = 20; // 安全上限约 4000 条；更多时提示加筛选，避免无限翻页
+    let total = 0;
+    const items = [], seen = new Set();
+    for (let pageNo = 1; pageNo <= maxPages; pageNo++) {
+      const d = await pullPage(token, pageNo, [1], typeCode);
+      if (pageNo === 1) total = Number(d.total) || 0;
+      const list = d.list || [];
+      if (!list.length) break;
+      list.forEach(x => {
+        const k = x.id != null ? "i" + x.id : (x.datasetId != null ? "d" + x.datasetId : "n" + x.datasetName);
+        if (k && !seen.has(k)) { seen.add(k); items.push(x); }
+      });
+      if (list.length < pageSize) break;
+      if (total > 0 && items.length >= total) break;
+    }
+    return { items, total: total || items.length, truncated: items.length >= maxPages * pageSize };
+  }
+  // 纯选取：关键字过滤 + 随机 / 时间排序后取前 count；缺失时间排最后。
+  function pickReleaseItems(items, count, strategy, keyword) {
+    const arr = (items || []).slice();
+    const kw = String(keyword || "").trim();
+    if (kw) {
+      for (let i = arr.length - 1; i >= 0; i--) {
+        if (!String(arr[i].datasetName || "").includes(kw)) arr.splice(i, 1);
+      }
+    }
+    if (strategy === "oldest") {
+      arr.sort((a, b) => (Number(a.claimTime) || Infinity) - (Number(b.claimTime) || Infinity));
+    } else if (strategy === "newest") {
+      arr.sort((a, b) => (Number(b.claimTime) || -Infinity) - (Number(a.claimTime) || -Infinity));
+    } else {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+      }
+    }
+    const n = Math.max(0, Math.floor(Number(count) || 0));
+    return { picked: arr.slice(0, n), matched: arr.length };
+  }
+  function releaseNamesOf(rows) {
+    return [...new Set((rows || []).map(x => String(x.datasetName || "").trim()).filter(Boolean))];
+  }
+  async function releasePickAndCheck() {
+    const token = getToken();
+    const btn = $("releasePickBtn");
+    const info = $("releaseCountInfo");
+    const numEl = $("releaseCountNum");
+    const count = parseInt(numEl ? numEl.value : "0", 10);
+    const type = ($("releaseCountType") || {}).value || "all";
+    const strategy = ($("releaseCountStrategy") || {}).value || "random";
+    const keyword = ($("releaseCountKeyword") || {}).value || "";
+    releaseResetConfirm();
+    const oldResult = $("releaseResult");
+    if (oldResult) { oldResult.hidden = true; oldResult.innerHTML = ""; }
+    if (!token) { releaseSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
+    if (!(count > 0)) { releaseSetMsg("释放数量必须是正整数", "err"); return; }
+    if (btn) { btn.disabled = true; btn.textContent = "拉取中…"; }
+    releaseSetMsg("正在拉取当前质检中列表…");
+    try {
+      const { items, total, truncated } = await fetchReleasePool(token, releaseTypeCode(type));
+      if (info) info.textContent = `服务端质检中约 ${total} 条${truncated ? "（达到拉取上限，请加类型 / 关键字缩小范围）" : ""}。`;
+      if (!items.length) { releaseSetMsg("当前所选范围内没有质检中数据。", "err"); return; }
+      const { picked, matched } = pickReleaseItems(items, count, strategy, keyword);
+      if (!picked.length) {
+        releaseSetMsg(keyword.trim() ? `没有名称包含“${keyword.trim()}”的质检中数据。` : "没有可选取的数据。", "err");
+        return;
+      }
+      const names = releaseNamesOf(picked);
+      const stratText = strategy === "oldest" ? "最早领取" : strategy === "newest" ? "最晚领取" : "随机";
+      const typeText = type === "driving" ? "仅行车 OCC" : type === "parking" ? "仅泊车 OCC" : "行车 + 泊车";
+      await releaseRunCheck(names, {
+        skipZero: true,
+        confirmHint: "请核对预选范围与命中数；确认后这些名称下的质检中任务会被释放，不可撤销。",
+        leadHtml: (hit) => `按数量选取（${typeText} · ${stratText}${keyword.trim() ? ` · 名称含“${esc(keyword.trim())}”` : ""}）：匹配 ${matched} 条，选中 ${picked.length} 条${picked.length < count ? `（不足 ${count}，按实际选取）` : ""}，去重名称 ${names.length} 个，服务端命中 <span style="color:#b91c1c">${hit}</span> 条。`
+      });
+    } catch (e) {
+      releaseSetMsg("拉取 / 预选失败：" + (e && e.message ? e.message : e), "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "拉取并预选"; }
+    }
+  }
+  async function releaseDo() {
+    const token = getToken();
+    const names = releasePendingNames;
+    const btn = $("releaseConfirmBtn");
+    const row = $("releaseConfirmRow");
+    const resultBox = $("releaseResult");
+    if (!token) { releaseSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
+    if (!names || !names.length) { releaseSetMsg("请先查询命中再确认", "err"); return; }
+    if (btn) { btn.disabled = true; btn.textContent = "释放中…"; }
+    releaseSetMsg("正在释放，名称较多时分组提交，请勿关闭页面…");
+    let released = 0;
+    const groups = [];
+    try {
+      for (let i = 0; i < names.length; i += RELEASE_NAME_BATCH) {
+        const group = names.slice(i, i + RELEASE_NAME_BATCH);
+        const j = await sacpPost(token, releaseApiUrl(), releaseQueryDTO(group));
+        const n = Number((j && j.data) || 0) || 0;
+        released += n;
+        groups.push({ from: i + 1, to: i + group.length, n });
+        if (i + RELEASE_NAME_BATCH < names.length) await sleep(350);
+      }
+      releasePendingNames = null;
+      if (row) row.hidden = true;
+      if (resultBox) {
+        resultBox.hidden = false;
+        resultBox.innerHTML =
+          `<div style="color:#15803d;font-weight:600">释放完成：服务端确认释放 ${released} 条。</div>` +
+          (groups.length > 1
+            ? `<div class="hint" style="margin-top:4px">分 ${groups.length} 组提交：${groups.map(g => `第 ${g.from}-${g.to} 个名称 ${g.n} 条`).join("；")}</div>`
+            : "");
+      }
+      releaseSetMsg(`已释放 ${released} 条；可重新查询确认剩余数量。`, "ok");
+      try { refreshClaimCounts(true); } catch (e) {}
+    } catch (e) {
+      // 写操作结果不确定：不自动重试，作废本次确认，要求重新查询核对，避免盲目重复提交。
+      releasePendingNames = null;
+      if (row) row.hidden = true;
+      if (resultBox) {
+        resultBox.hidden = false;
+        resultBox.innerHTML =
+          `<div style="color:#b91c1c;font-weight:600">释放中断：${esc(e && e.message ? e.message : String(e))}</div>` +
+          `<div class="hint" style="margin-top:4px">中断前服务端可能已释放成功（本次累计确认 ${released} 条）。请重新查询剩余命中，核对台账后再决定是否继续，不要直接重复提交。</div>`;
+      }
+      releaseSetMsg("释放失败或结果不确定，请重新查询核对：" + (e && e.message ? e.message : e), "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "确认释放"; }
+    }
+  }
+  const releaseCheckBtn = $("releaseCheckBtn");
+  if (releaseCheckBtn) releaseCheckBtn.addEventListener("click", releaseCheck);
+  const releaseClearBtn = $("releaseClearBtn");
+  if (releaseClearBtn) releaseClearBtn.addEventListener("click", () => {
+    const ta = $("releaseNames");
+    if (ta) ta.value = "";
+    releaseResetConfirm();
+    const rb = $("releaseResult");
+    if (rb) { rb.hidden = true; rb.innerHTML = ""; }
+    releaseSetMsg("");
+  });
+  const releaseConfirmBtn = $("releaseConfirmBtn");
+  if (releaseConfirmBtn) releaseConfirmBtn.addEventListener("click", releaseDo);
+  const releaseCancelBtn = $("releaseCancelBtn");
+  if (releaseCancelBtn) releaseCancelBtn.addEventListener("click", () => {
+    releaseResetConfirm();
+    releaseSetMsg("已取消，未释放任何数据。", "");
+  });
+  const releaseNamesTa = $("releaseNames");
+  if (releaseNamesTa) releaseNamesTa.addEventListener("input", () => {
+    if (releasePendingNames) {
+      releaseResetConfirm();
+      releaseSetMsg("名称已修改，请重新查询命中。", "");
+    }
+  });
+  const releasePickBtn = $("releasePickBtn");
+  if (releasePickBtn) releasePickBtn.addEventListener("click", releasePickAndCheck);
+  document.querySelectorAll('input[name="releaseMode"]').forEach(radio => {
+    radio.addEventListener("change", () => {
+      if (!radio.checked) return;
+      const byCount = radio.value === "count";
+      const paneText = $("releasePaneText"), paneCount = $("releasePaneCount");
+      if (paneText) paneText.hidden = byCount;
+      if (paneCount) paneCount.hidden = !byCount;
+      releaseResetConfirm();
+      const rb = $("releaseResult");
+      if (rb) { rb.hidden = true; rb.innerHTML = ""; }
+      releaseSetMsg("");
+    });
+  });
+  // 数量 / 范围 / 方式 / 关键字一改，旧预选确认立即作废，避免按旧条件误释放
+  const releaseCountPane = $("releasePaneCount");
+  if (releaseCountPane) {
+    ["input", "change"].forEach(ev => releaseCountPane.addEventListener(ev, (e) => {
+      if (e.target && e.target.id === "releasePickBtn") return;
+      if (releasePendingNames) {
+        releaseResetConfirm();
+        releaseSetMsg("选取条件已修改，请重新拉取并预选。", "");
+      }
+    }));
+  }
   document.querySelectorAll(".tab").forEach(btn => {
     btn.addEventListener("click", () => {
       switchPanel(btn.dataset.panel);
