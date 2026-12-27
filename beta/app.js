@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.15-beta.3先行版";
+  const VERSION = "3.0.15-beta.4先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1123,7 +1123,8 @@
   let CLAIM_AUTO_RUNNING = false;
   let CLAIM_AUTO_STOP = false;
   let CLAIM_COUNTS_LOADED = false; // 首次切到「数据领取」面板才查库存，加快弹窗打开
-  // 本次运行内被服务端拒绝（质检中/已被领等）的数据集 id，刷新候选后不再捞，避免反复撞同一条
+  // 本次运行内候选拉取需跳过的 id：被服务端拒绝（质检中/已被领等）的坏 id，
+  // 以及已收到 code=0 确认的 id（防库存/列表延迟时又被捞回重复提交）。每次手动/自动/守护启动时清空。
   const CLAIM_SKIP_IDS = new Set();
   const CLAIM_AUTO_KEY = "sacp_claim_auto";
   // 手动领取防重入；提交结果未知（超时/网络/5xx 等）时熔断，需人工核对台账后解锁，避免盲目重复领取
@@ -1346,7 +1347,8 @@
         if (!/^(401|403|HTTP \d)/.test(msg) && isRejectableClaim(msg)) {
           const m = String(msg).match(/(\d{10,})/);
           if (m) CLAIM_SKIP_IDS.add(m[1]);
-          chunk.forEach(id => rejected.push(String(id)));
+          // 整批按不可领处理：全部 id 记入跳过集合，避免下一轮又从延迟列表里捞到同一批
+          chunk.forEach(id => { const sid = String(id); rejected.push(sid); CLAIM_SKIP_IDS.add(sid); });
           lastMsg = msg;
           continue;
         }
@@ -1365,6 +1367,8 @@
         throw err;
       }
       done += chunk.length;
+      // 已确认成功的 id 本轮不再作为候选重复提交（库存扣减/列表刷新可能延迟）
+      chunk.forEach(id => CLAIM_SKIP_IDS.add(String(id)));
       batches++;
     }
     return { done, batches, rejected, msg: lastMsg };
@@ -1507,6 +1511,7 @@
     if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); resetClaimConfirm(); return; }
     if (CLAIM_MANUAL_BUSY) return; // 防连点/多入口并发重复提交
     CLAIM_MANUAL_BUSY = true;
+    CLAIM_SKIP_IDS.clear(); // 一次新的手动任务重新评估候选（上一轮跳过/已领集合不跨任务残留）
     $("claimConfirmBtn").disabled = true;
     $("claimBtn").disabled = true;
     $("claimRefresh").disabled = true;
@@ -1682,6 +1687,7 @@
     CLAIM_AUTO_RUNNING = true;
     CLAIM_AUTO_STOP = false;
     CLAIM_LAST_NAMES = [];
+    CLAIM_SKIP_IDS.clear(); // 一次新的自动运行重新评估候选；运行中的重试不清，避免反复撞同一批
     CLAIM_BG.endReason = "";
     CLAIM_BG.mode = "count";
     bgSync({
@@ -1842,30 +1848,28 @@
           await sleep(500);
           continue;
         }
-        const names = r.items.map(x => x.name).filter(Boolean);
-        const res = await submitClaim(token, r.items.map(x => x.id));
-        if (res.rejected && res.rejected.length) {
-          // 业务拒绝（质检中/已被领等）：不记累计，刷新候选后继续重试；坏 id 已在 submitClaim 内入黑名单
-          stale++;
-          if (!waiting) { waiting = true; waitSince = Date.now(); }
-          const waitSec = Math.floor((Date.now() - waitSince) / 1000);
-          claimAutoSetMsg(`部分数据被拒（${res.rejected.length} 条：${res.msg || "当前状态不可领"}），已刷新库存重试 ${waitSec}s；不会自动停止，可点「停止」结束。`);
-          await sleep(500);
-          continue;
-        }
+        const submitIds = r.items.map(x => x.id);
+        const res = await submitClaim(token, submitIds);
+        const rejectedIds = new Set((res.rejected || []).map(String));
+        const rejectedN = rejectedIds.size;
+        // 计数一律以服务端 code=0 确认数 res.done 为准。提交后库存/列表/从库可能延迟，
+        // 不能用“前后库存差”把已确认批次钳成 0：否则累计不涨、末批不收窄，会反复按整批领取，
+        // 表现为提示只领了一批、实际到账数千，且界面一直停在“库存未扣除”的等待态。
+        const delta = Math.max(0, Number(res.done) || 0);
         let after = null;
         try { after = await queryClaimTotal(token, type, scope); } catch (e) {}
-        let delta = res.done;
         if (after != null) {
-          delta = Math.max(0, Math.min(res.done, total - after));
           CLAIM_COUNTS[type] = after; renderClaimCounts();
         }
         if (delta <= 0) {
           stale++;
           if (!waiting) { waiting = true; waitSince = Date.now(); }
           const waitSec = Math.floor((Date.now() - waitSince) / 1000);
-          claimAutoSetMsg(`提交后库存暂未扣除（后端延迟或数据被抢），持续等待中 ${waitSec}s（${progressCtx}）；不会自动停止，可点「停止」结束。`);
-          await sleep(500);
+          const reason = rejectedN
+            ? `本批 ${rejectedN} 条当前不可领（质检中/已被他人领取等），已跳过并刷新候选`
+            : `本批未收到成功确认（库存统计延迟或候选状态已变化）`;
+          claimAutoSetMsg(`${reason}，持续重试 ${waitSec}s（${progressCtx}）；不会自动停止，可点「停止」结束。`);
+          await sleep(rejectedN ? 800 : 500);
           continue;
         }
         stale = 0;
@@ -1875,23 +1879,28 @@
         inflight += delta;
         round++;
         bgSync({ accumulated, round });
-        CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(names);
+        // 复制名称只保留服务端确认成功的项，被拒 id 对应的名称不计入
+        const okNames = r.items
+          .filter(x => x && x.name && !rejectedIds.has(String(x.id)))
+          .map(x => x.name);
+        CLAIM_LAST_NAMES = CLAIM_LAST_NAMES.concat(okNames);
 
-        if (names.length) {
+        if (okNames.length) {
           $("claimCopyRow").hidden = false;
           $("claimCopyNames").textContent = `复制本次领取名称（${CLAIM_LAST_NAMES.length} 条）`;
           $("claimCopyMsg").textContent = "";
         }
 
+        const rejectTip = rejectedN ? `；另有 ${rejectedN} 条不可领已跳过` : "";
         let progressText;
         if (fastAccum) {
           progressText = goal === "amount"
-            ? `第 ${round} 轮领取 ${delta} 条，本次累计 ${accumulated}/${totalWanted}`
-            : `第 ${round} 轮领取 ${delta} 条，已补 ${accumulated}/${totalWanted}（${baseMine} → 目标 ${high}）`;
+            ? `第 ${round} 轮领取 ${delta} 条，本次累计 ${accumulated}/${totalWanted}${rejectTip}`
+            : `第 ${round} 轮领取 ${delta} 条，已补 ${accumulated}/${totalWanted}（${baseMine} → 目标 ${high}）${rejectTip}`;
         } else {
           progressText = goal === "amount"
-            ? `第 ${round} 轮领取 ${delta} 条，本次累计 ${accumulated}/${amount}`
-            : `第 ${round} 轮领取 ${delta} 条，账号合计 ${mine}${inflight > 0 ? `+在途${inflight}` : ""}（预估 ${mine + inflight}/${high}${cap > 0 ? `，硬顶 ${cap}` : ""}），本次累计 ${accumulated}`;
+            ? `第 ${round} 轮领取 ${delta} 条，本次累计 ${accumulated}/${amount}${rejectTip}`
+            : `第 ${round} 轮领取 ${delta} 条，账号合计 ${mine}${inflight > 0 ? `+在途${inflight}` : ""}（预估 ${mine + inflight}/${high}${cap > 0 ? `，硬顶 ${cap}` : ""}），本次累计 ${accumulated}${rejectTip}`;
         }
         claimAutoSetMsg(progressText, "ok");
 
@@ -1906,7 +1915,13 @@
       if (CLAIM_AUTO_STOP) claimAutoSetMsg(`已停止，本次累计领取 ${accumulated} 条`, "");
     } catch (e) {
       CLAIM_BG.endReason = "error";
-      claimAutoSetMsg("自动补领失败：" + (e && e.message ? e.message : e), "err");
+      if (e && e.claimUnknown) {
+        // 超时/5xx/未知 code：服务端可能已受理，自动路径同样立即停止，不重试，提示人工核对台账
+        CLAIM_NEED_RECONCILE = true;
+        claimAutoSetMsg("⚠ 提交结果未知，已停止且不会自动重试：" + (e.message || e) + "。请先到 SACP 核对实际到账数量，切勿直接重新开始，避免重复领取。", "err");
+      } else {
+        claimAutoSetMsg("自动补领失败：" + (e && e.message ? e.message : e), "err");
+      }
     } finally {
       const bgStatus = CLAIM_BG.endReason || (CLAIM_AUTO_STOP ? "stopped" : "stopped");
       CLAIM_AUTO_RUNNING = false;
@@ -2022,6 +2037,7 @@
     CLAIM_AUTO_RUNNING = true;
     CLAIM_AUTO_STOP = false;
     CLAIM_LAST_NAMES = [];
+    CLAIM_SKIP_IDS.clear(); // 一次新的守护运行重新评估候选
     CLAIM_BG.mode = "guard";
     CLAIM_BG.endReason = "";
     bgSync({ status: "running", mode: "guard", target: cfg.high, accumulated: 0, round: 0, msg: "水位守护启动…", cls: "" });
