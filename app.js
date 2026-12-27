@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.15正式版";
+  const VERSION = "3.0.16正式版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
