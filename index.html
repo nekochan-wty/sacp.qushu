@@ -10,7 +10,7 @@
   h1 { font-size: 15px; margin: 0; color: #fff; letter-spacing: .3px; }
   .hdr { position: relative; display: flex; align-items: flex-start; justify-content: space-between; margin: 0 0 10px; gap: 8px; background: linear-gradient(135deg, #16306b 0%, #2b5cb8 100%); color: #fff; border-radius: 14px; padding: 14px 14px 12px; box-shadow: 0 6px 18px rgba(22,48,107,.22); overflow: hidden; }
   .hdr-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
-  .hdr-right { display: flex; flex-direction: row; align-items: center; gap: 8px; flex-shrink: 0; }
+  .hdr-right { display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start; gap: 6px; flex-shrink: 0; }
   #verTag { color: #dbeafe; }
   /* 顶部紧凑账号胶囊：点击弹出 TOKEN 浮层，内部仍复用原 #acctBox */
   .acct-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 128px; padding: 3px 10px;
@@ -21,7 +21,7 @@
   .acct-chip.on .dot { background: #4ade80; box-shadow: 0 0 0 2px rgba(74,222,128,.22); }
   .acct-chip.need { background: rgba(245,158,11,.25); border-color: rgba(251,191,36,.55); }
   .acct-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #acctBox.acct-pop { position: fixed; top: 68px; right: max(14px, calc((100vw - 560px)/2 + 14px));
+  #acctBox.acct-pop { position: fixed; top: 90px; right: max(14px, calc((100vw - 560px)/2 + 14px));
     width: 320px; max-width: calc(100vw - 28px); margin: 0; z-index: 80; background: #fff;
     border: 1px solid #d6deea; border-radius: 12px; box-shadow: 0 14px 34px rgba(15,23,42,.22); }
   body.claim-run #acctChip { display: none !important; }
@@ -166,13 +166,13 @@
 <body>
   <div class="hdr">
     <div class="hdr-left">
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.15 正式版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.16 正式版</span></h1>
     </div>
     <div class="hdr-right">
+      <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
       <button id="acctChip" class="acct-chip" type="button" title="账号与 TOKEN">
         <i class="dot" aria-hidden="true"></i><span id="acctChipName">TOKEN</span>
       </button>
-      <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
     </div>
   </div>
   <div id="cloudNote" class="hint" style="margin:0 0 4px;"></div>
@@ -478,7 +478,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "336";
+    var v = "338";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
