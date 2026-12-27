@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.15-beta.7先行版";
+  const VERSION = "3.0.15-beta.8先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -2304,9 +2304,17 @@
     claimSetMsg("");
   });
   $("claimCount").addEventListener("input", () => {
+    // 用户手动输入有效条数即切到「按条数领」；程序化回填不触发 input，不会冲掉 target 模式
+    const v = parseInt($("claimCount").value, 10);
+    let switched = false;
+    if (Number.isFinite(v) && v > 0 && autoGoalValue() !== "amount") {
+      const amountRadio = document.querySelector("input[name='claimAutoGoal'][value='amount']");
+      if (amountRadio) { amountRadio.checked = true; switched = true; }
+      syncAutoGoalUI();
+    }
     syncClaimPresets();
     resetClaimConfirm();
-    try { if (autoGoalValue() === "amount") saveAutoGoalPref(); } catch (e) {}
+    try { if (switched || autoGoalValue() === "amount") saveAutoGoalPref(); } catch (e) {}
   });
   const claimAutoCb = $("claimAuto");
   if (claimAutoCb) {
