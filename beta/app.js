@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.15-beta.8先行版";
+  const VERSION = "3.0.15-beta.9先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -356,8 +356,11 @@
   function setAcctOpen(open) {
     const detail = $("acctDetail");
     const btn = $("acctToggle");
+    const box = $("acctBox");
     if (detail) detail.hidden = !open;
     if (btn) btn.textContent = open ? "收起" : "查看";
+    // 获取/复制失败等需要展开输入框时，连带打开右上角账号浮层
+    if (open && box) box.hidden = false;
   }
   function renderAcct() {
     const box = $("acctBox");
@@ -383,6 +386,14 @@
       }
     }
     if (cp) cp.disabled = !t;
+    const chip = $("acctChip");
+    const chipName = $("acctChipName");
+    if (chip) {
+      chip.classList.toggle("on", !!t);
+      chip.classList.toggle("need", !t);
+      chip.title = !t ? "点击获取或粘贴 TOKEN" : (emp ? ("工号 " + emp) : "账号与 TOKEN");
+    }
+    if (chipName) chipName.textContent = !t ? "未登录" : (name || "TOKEN");
   }
 
   function setMsg(text, cls) {
@@ -809,6 +820,24 @@
       const open = !detail || detail.hidden;
       setAcctOpen(open);
       if (open) { const ta = $("token"); if (ta) ta.focus(); }
+    });
+  }
+  // 顶部胶囊：点开/收起账号浮层；点击浮层外部关闭（浮层内部操作不关闭）
+  const acctChipBtn = $("acctChip");
+  if (acctChipBtn) {
+    acctChipBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const box = $("acctBox");
+      if (!box) return;
+      box.hidden = !box.hidden;
+      acctChipBtn.setAttribute("aria-expanded", box.hidden ? "false" : "true");
+    });
+    document.addEventListener("pointerdown", (e) => {
+      const box = $("acctBox");
+      if (!box || box.hidden) return;
+      if (box.contains(e.target) || acctChipBtn.contains(e.target)) return;
+      box.hidden = true;
+      acctChipBtn.setAttribute("aria-expanded", "false");
     });
   }
   const acctCopyBtn = $("acctCopy");
