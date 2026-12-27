@@ -60,13 +60,17 @@
     "qualityUserName": 10,
     "qualityStatusDesc": 9
   },
-  "latestVersion": "3.0.15-beta.7先行版",
+  "latestVersion": "3.0.15-beta.8先行版",
   "channel": "beta",
   "betaGate": true,
   "betaAllowEmployeeNos": ["wx252278"],
   "betaAllowNames": ["吴天宇"],
   "notice": "【先行版更新】修复后台挂机 / 自动领取计数不准和看似卡住的问题：累计以实际领取成功数为准，库存延迟时不再反复整批领取；不可领数据自动跳过；提交结果不确定时会停止并提示核对台账。Ctrl+F5 刷新后使用。",
   "changelog": [
+    {
+      "version": "3.0.15-beta.8先行版",
+      "text": "领取区联动补充：手动在数量框输入条数时，也会自动切到「按条数领」。"
+    },
     {
       "version": "3.0.15-beta.7先行版",
       "text": "领取区联动优化：「补到目标总量」更名为「补到账号质检总量」；点击 100/200/500 快捷数量会自动切到「按条数领」，选择「补到账号质检总量」时快捷按钮取消高亮（输入框数量保留，不影响手动领取）。"
