@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.15-beta.6先行版";
+  const VERSION = "3.0.15-beta.7先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1431,8 +1431,10 @@
   }
   function syncClaimPresets() {
     const n = parseInt($("claimCount").value, 10);
+    // target=补到账号质检总量时，100/200/500 仅服务于手动与按条数模式，不显示选中态（输入框数值保留）
+    const isTarget = autoGoalValue() === "target";
     document.querySelectorAll("#claimPresets .claim-preset").forEach(b => {
-      b.classList.toggle("active", Number(b.getAttribute("data-n")) === n);
+      b.classList.toggle("active", !isTarget && Number(b.getAttribute("data-n")) === n);
     });
   }
   function setClaimCount(n) {
@@ -1483,6 +1485,11 @@
     const btn = e.target && e.target.closest ? e.target.closest(".claim-preset") : null;
     if (!btn) return;
     setClaimCount(Number(btn.getAttribute("data-n")) || 100);
+    // 点快捷数量即按条数领取：自动切到 amount 口径，syncAutoGoalUI 会刷新按钮文案与预设高亮
+    const amountRadio = document.querySelector("input[name='claimAutoGoal'][value='amount']");
+    if (amountRadio && !amountRadio.checked) amountRadio.checked = true;
+    syncAutoGoalUI();
+    saveAutoGoalPref();
     claimSetMsg("");
   });
 
@@ -1609,7 +1616,9 @@
     if (t) t.disabled = goal !== "target";
     // v3.0.12：按条数模式不再有独立输入框，总条数与手动共用 #claimCount，这里只切换启动按钮文案。
     const startBtn = $("claimAutoStart");
-    if (startBtn) startBtn.textContent = goal === "amount" ? "开始按条数领取" : "开始补到目标";
+    if (startBtn) startBtn.textContent = goal === "amount" ? "开始按条数领取" : "开始补到质检总量";
+    // 口径切换后同步快捷数量高亮（target 全灭、amount 按当前值高亮）
+    syncClaimPresets();
   }
   function saveAutoGoalPref() {
     try {
@@ -1626,7 +1635,7 @@
   function readAutoClaimForm() {
     const token = getToken();
     if (!token) return { error: "请先粘贴或自动获取 TOKEN" };
-    if (CLAIM_TYPE === "all") return { error: "总池（行车+泊车）目前支持上方手动「直接领取」；自动补到目标/按条数领取请先选择行车集或泊车集。" };
+    if (CLAIM_TYPE === "all") return { error: "总池（行车+泊车）目前支持上方手动「直接领取」；自动补到账号质检总量 / 按条数领取请先选择行车集或泊车集。" };
     const lim = claimLimits(); // high 与「自动水位」共用；cap=0 不封顶
     const goal = autoGoalValue();
     // v3.0.12：按条数总目标与手动「直接领取」共用 #claimCount；count 仍是每轮提交基准（接口单批上限内）。
@@ -1979,7 +1988,7 @@
     return { high, cap };
   }
   // 手动「直接领取」专用：只认用户在「硬上限」里显式填写的正数。
-  // 不读目标水位 high，也不做 cap=max(cap,high) 兜底，因此下方“补到目标总量/目标水位”
+  // 不读目标水位 high，也不做 cap=max(cap,high) 兜底，因此下方“补到账号质检总量/目标水位”
   // 填多少都不会拦截上方手动领取；cap=0/留空/非法一律不限制、不查账号合计。
   function readManualCap() {
     const el = $("guardCap");
@@ -2168,7 +2177,7 @@
     const n = parseInt($("claimCount").value, 10);
     if (!(n > 0)) { claimSetMsg("领取数量必须是正整数", "err"); return; }
     const type = CLAIM_TYPE, info = CLAIM_TYPES[type], scope = claimScopeVal();
-    const cap = readManualCap(); // 手动与下方“补到目标总量/目标水位”完全无关，仅受显式正数硬上限约束
+    const cap = readManualCap(); // 手动与下方“补到账号质检总量/目标水位”完全无关，仅受显式正数硬上限约束
     resetClaimConfirm();
     $("claimBtn").disabled = true;
     claimSetMsg("正在核对" + info.name + "库存…");
@@ -2187,7 +2196,7 @@
         mineTotal = mine.total;
         room = Math.floor(cap - mine.total);
         if (room < 1) {
-          claimSetMsg(`账号合计 ${mine.total} 条已达你设置的硬上限 ${cap}，未提交。该限制只来自「硬上限」，与下方“补到目标总量/目标水位”无关；不需要封顶可把硬上限改为 0 后直接领取。`, "err");
+          claimSetMsg(`账号合计 ${mine.total} 条已达你设置的硬上限 ${cap}，未提交。该限制只来自「硬上限」，与下方“补到账号质检总量 / 目标水位”无关；不需要封顶可把硬上限改为 0 后直接领取。`, "err");
           return;
         }
       }
@@ -2424,7 +2433,7 @@
       } else if (cfg.count) {
         $("claimCount").value = String(cfg.count); syncClaimPresets();
       }
-      // 自动领取口径：补到目标总量 / 按本次条数
+      // 自动领取口径：补到账号质检总量(target) / 按条数(amount)
       if (cfg.goal === "amount" || cfg.goal === "target") {
         const grb = document.querySelector(`input[name="claimAutoGoal"][value="${cfg.goal}"]`);
         if (grb) grb.checked = true;
