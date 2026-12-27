@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.15-beta.4先行版";
+  const VERSION = "3.0.15-beta.5先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1225,12 +1225,6 @@
   function claimScopeVal() {
     const r = document.querySelector('#claimScopeBox input[name="claimScope"]:checked');
     return normalizeClaimScope(r ? r.value : "0");
-  }
-  function claimScopeName(scope) {
-    const s = normalizeClaimScope(scope);
-    if (s === "45") return "待复检（4/5）";
-    if (s === "all") return "全部可领（0/4/5）";
-    return "待质检（0）";
   }
   function claimListUrl() {
     const apis = CFG.claimListApis || DEFAULT_CONFIG.claimListApis;
