@@ -153,7 +153,7 @@
 <body>
   <div class="hdr">
     <div class="hdr-left">
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.15-beta.4 先行版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.15-beta.5 先行版</span></h1>
     </div>
     <div class="hdr-right">
       <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
@@ -310,7 +310,7 @@
     </label>
     <span id="claimAutoMsg" class="hint" style="flex:1;min-width:160px"></span>
   </div>
-  <div class="hint" style="margin:2px 0 0;font-size:12px;line-height:1.5">上方填写的条数同时用于「直接领取」和下面的「按条数」自动模式；自动循环底层每批最多提交 200 条、末批按剩余收窄。自动领取二选一：<b>① 补到目标总量</b>——开始查一次当前合计作为基数（如 220），之后按每批实际到账条数累加，末批按剩余缺口收窄，贴住你设的目标（如 999）即停，中途不再每轮查余量、速度更快；<b>② 按上方条数领</b>——以上方“本次领取条数”作为总目标，领够即停。库存不足按实领；暂时无货、没凑到或库存未刷新时会持续等待重试、不再因连续几轮无货自动停止，可随时手动「停止」，仅接口异常/失败才中止。注意：累加口径代表“本次新领条数”，领取中若完成质检或释放，实时质检中会低于累加值；要边做边维持水位请用「更多功能 → 自动水位」。填正数硬上限时恢复每轮实时余量核对。沿用「后台挂机」勾选。</div>
+  <div class="hint" style="margin:2px 0 0;font-size:12px;line-height:1.5">上方填写的条数同时用于「直接领取」和下面的「按条数」自动模式；自动循环底层每批最多提交 200 条、末批按剩余收窄。自动领取二选一：<b>① 补到目标总量</b>——开始查一次当前合计作为基数（如 220），之后按每批服务端确认领取成功的条数累加，末批按剩余缺口收窄，贴住你设的目标（如 999）即停，中途不再每轮查余量、速度更快；<b>② 按上方条数领</b>——以上方“本次领取条数”作为总目标，领够即停。库存不足按实领；暂时无货、没凑到或提交后未确认成功时会持续等待重试、不再因连续几轮无货自动停止，可随时手动「停止」；只有鉴权或接口异常、领取结果不确定、手动停止时才会结束。注意：累加口径代表“本次新领条数”，领取中若完成质检或释放，实时质检中会低于累加值；要边做边维持水位请用「更多功能 → 自动水位」。填正数硬上限时恢复每轮实时余量核对。沿用「后台挂机」勾选。</div>
   <div id="claimBgBanner" hidden style="margin-top:6px;padding:6px 10px;border-radius:8px;background:#fff4e5;color:#b06000;font-size:12px;line-height:1.5"></div>
   </div>
   <div class="row" id="claimCopyRow" hidden>
@@ -388,9 +388,10 @@
   </section>
 
   <script>
-  // 脚本缓存版本号跟随页面版本：3.0.5 → v=305，3.0.6 → v=306；首次下载后第二次本地命中，改脚本发版时同步 bump
+  // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
+  // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "328";
+    var v = "329";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
