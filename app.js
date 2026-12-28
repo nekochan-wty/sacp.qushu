@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.18正式版";
+  const VERSION = "3.0.19正式版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -2801,21 +2801,38 @@
     btn.addEventListener("click", () => showMoreView("menu"));
   });
 
-  // ---------- 更多功能：按数据集名称释放（仅本人质检中；手动预检 + 二次确认，不接自动/守护） ----------
+  // ---------- 更多功能：按数据集名称释放（本人质检中 / 待复检；手动预检 + 二次确认，不接自动/守护） ----------
   const RELEASE_NAME_BATCH = 50;       // 名称较多时分组提交，保守控制单次 in 条件规模
   const RELEASE_NAME_CHECK_LIMIT = 100; // 超过该数量不逐个核对 0 命中，只做合并预检
-  let releasePendingNames = null;      // 预检通过、等待确认的名称快照；改动文本即失效
+  // 释放范围走本人 data-quality-checks 状态：质检中=1，待复检=4/5（与领取池复检口径一致；5 以服务端实际返回为准）。
+  const RELEASE_SCOPES = {
+    all: { statuses: [1, 4, 5], label: "质检中 + 待复检" },
+    doing: { statuses: [1], label: "质检中" },
+    recheck: { statuses: [4, 5], label: "待复检" }
+  };
+  let releasePendingNames = null;      // 预检通过、等待确认的名称快照；改动文本 / 范围即失效
+  let releasePendingStatuses = null;   // 预检时快照的状态数组，最终释放沿用，避免预检后改范围
 
   function releaseApiUrl() {
     return String(CFG.api || DEFAULT_CONFIG.api).replace(/\/page(?:\?.*)?$/, "/release-by-query");
   }
+  function releaseScopeVal() {
+    const r = document.querySelector('#moreRelease input[name="releaseScope"]:checked');
+    const k = r ? r.value : "all";
+    return RELEASE_SCOPES[k] ? k : "all";
+  }
+  function releaseScopeLabel(k) {
+    return (RELEASE_SCOPES[k] || RELEASE_SCOPES.all).label;
+  }
   // 质检分页与释放共用筛选 DTO；释放请求不带 pageNo/pageSize（与平台抓包一致）
-  function releaseQueryDTO(names) {
+  function releaseQueryDTO(names, statuses) {
     const dto = {};
     Object.keys(BASE_BODY).forEach(k => {
       if (k !== "pageNo" && k !== "pageSize") dto[k] = BASE_BODY[k];
     });
-    dto.qualityStatusList = [1];
+    dto.qualityStatusList = (statuses && statuses.length)
+      ? statuses.slice()
+      : RELEASE_SCOPES.all.statuses.slice();
     dto.datasetNameList = names;
     return dto;
   }
@@ -2845,6 +2862,7 @@
   }
   function releaseResetConfirm() {
     releasePendingNames = null;
+    releasePendingStatuses = null;
     const row = $("releaseConfirmRow");
     const pv = $("releasePreview");
     if (row) row.hidden = true;
@@ -2859,15 +2877,18 @@
     if (resultBox) { resultBox.hidden = true; resultBox.innerHTML = ""; }
     if (!token) { releaseSetMsg("请先粘贴或自动获取 TOKEN", "err"); return 0; }
     if (!names || !names.length) { releaseSetMsg(opts.emptyMsg || "请先提供至少一个完整数据集名称", "err"); return 0; }
-    releaseSetMsg("正在查询质检中命中数量…");
+    const scopeKey = opts.scope || releaseScopeVal();
+    const scopeLabel = releaseScopeLabel(scopeKey);
+    const statuses = (RELEASE_SCOPES[scopeKey] || RELEASE_SCOPES.all).statuses.slice();
+    releaseSetMsg(`正在查询${scopeLabel}命中数量…`);
     try {
-      const j = await sacpPost(token, CFG.api, Object.assign(releaseQueryDTO(names), { pageNo: 1, pageSize: 1 }));
+      const j = await sacpPost(token, CFG.api, Object.assign(releaseQueryDTO(names, statuses), { pageNo: 1, pageSize: 1 }));
       const total = Number((j.data || {}).total) || 0;
       let zero = [], failed = 0;
       if (!opts.skipZero && names.length <= RELEASE_NAME_CHECK_LIMIT) {
         const stats = await releaseMapLimit(names, 4, async (nm) => {
           try {
-            const rj = await sacpPost(token, CFG.api, Object.assign(releaseQueryDTO([nm]), { pageNo: 1, pageSize: 1 }));
+            const rj = await sacpPost(token, CFG.api, Object.assign(releaseQueryDTO([nm], statuses), { pageNo: 1, pageSize: 1 }));
             return { name: nm, total: Number((rj.data || {}).total) || 0 };
           } catch (e) { return { name: nm, error: true }; }
         });
@@ -2878,14 +2899,14 @@
       if (pv) {
         const html = [];
         const lead = typeof opts.leadHtml === "function" ? opts.leadHtml(total, names) : "";
-        html.push(`<div style="font-weight:600">${lead || (`名称 ${names.length} 个，质检中命中 <span style="color:#b91c1c">${total}</span> 条。`)}</div>`);
+        html.push(`<div style="font-weight:600">${lead || (`名称 ${names.length} 个，${scopeLabel}命中 <span style="color:#b91c1c">${total}</span> 条。`)}</div>`);
         if (zero.length) {
-          html.push(`<div style="color:#6b7280;margin-top:6px">以下 ${zero.length} 个名称当前没有质检中任务（可能已释放 / 已完成 / 名称不完整）：</div>`);
+          html.push(`<div style="color:#6b7280;margin-top:6px">以下 ${zero.length} 个名称当前没有${scopeLabel}任务（可能已释放 / 已完成 / 名称不完整）：</div>`);
           html.push(`<div style="max-height:120px;overflow:auto;margin-top:4px;padding:6px 8px;border:1px solid #eee;border-radius:8px;background:#fff;font:11px/1.6 ui-monospace,Menlo,Consolas,monospace;color:#6b7280;white-space:pre-wrap;word-break:break-all">${zero.map(esc).join("\n")}</div>`);
         }
         if (failed) html.push(`<div style="color:#b45309;margin-top:6px">${failed} 个名称单独核对失败，不影响按合并条件释放，以总命中数为准。</div>`);
         if (!opts.skipZero && names.length > RELEASE_NAME_CHECK_LIMIT) html.push(`<div style="color:#6b7280;margin-top:6px">名称超过 ${RELEASE_NAME_CHECK_LIMIT} 个，未逐个核对未命中项，合并命中总数以上方为准。</div>`);
-        if (total <= 0) html.push(`<div style="color:#b91c1c;margin-top:6px">没有可释放的质检中数据，确认按钮不会启用。</div>`);
+        if (total <= 0) html.push(`<div style="color:#b91c1c;margin-top:6px">没有可释放的${scopeLabel}数据，确认按钮不会启用。</div>`);
         pv.innerHTML = html.join("");
         pv.hidden = false;
       }
@@ -2893,12 +2914,13 @@
       const cb = $("releaseConfirmBtn");
       if (total > 0) {
         releasePendingNames = names;
+        releasePendingStatuses = statuses;
         if (row) row.hidden = false;
-        if (cb) { cb.disabled = false; cb.textContent = `确认释放 ${total} 条`; }
-        releaseSetMsg(opts.confirmHint || "请核对名称与命中数，确认后释放；释放不可撤销。", "");
+        if (cb) { cb.disabled = false; cb.textContent = `确认释放 ${total} 条（${scopeLabel}）`; }
+        releaseSetMsg(opts.confirmHint || `请核对名称、范围（${scopeLabel}）与命中数，确认后释放；释放不可撤销。`, "");
       } else {
         if (row) row.hidden = true;
-        releaseSetMsg("未查询到质检中数据，无需释放。", "err");
+        releaseSetMsg(`未查询到${scopeLabel}数据，无需释放。`, "err");
       }
       return total;
     } catch (e) {
@@ -2914,7 +2936,7 @@
     try {
       await releaseRunCheck(names, { emptyMsg: "请先粘贴至少一个完整数据集名称" });
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = "查询质检中命中"; }
+      if (btn) { btn.disabled = false; btn.textContent = "查询命中数量"; }
     }
   }
 
@@ -2922,12 +2944,13 @@
   function releaseTypeCode(v) {
     return v === "driving" ? "OCC_DRIVING_PRELABEL" : v === "parking" ? "OCC_PRELABEL" : null;
   }
-  async function fetchReleasePool(token, typeCode) {
+  async function fetchReleasePool(token, typeCode, statuses) {
     const pageSize = 200, maxPages = 20; // 安全上限约 4000 条；更多时提示加筛选，避免无限翻页
+    const qs = (statuses && statuses.length) ? statuses : RELEASE_SCOPES.all.statuses;
     let total = 0;
     const items = [], seen = new Set();
     for (let pageNo = 1; pageNo <= maxPages; pageNo++) {
-      const d = await pullPage(token, pageNo, [1], typeCode);
+      const d = await pullPage(token, pageNo, qs, typeCode);
       if (pageNo === 1) total = Number(d.total) || 0;
       const list = d.list || [];
       if (!list.length) break;
@@ -2974,20 +2997,23 @@
     const type = ($("releaseCountType") || {}).value || "all";
     const strategy = ($("releaseCountStrategy") || {}).value || "random";
     const keyword = ($("releaseCountKeyword") || {}).value || "";
+    const scopeKey = releaseScopeVal();
+    const scopeLabel = releaseScopeLabel(scopeKey);
+    const statuses = (RELEASE_SCOPES[scopeKey] || RELEASE_SCOPES.all).statuses.slice();
     releaseResetConfirm();
     const oldResult = $("releaseResult");
     if (oldResult) { oldResult.hidden = true; oldResult.innerHTML = ""; }
     if (!token) { releaseSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
     if (!(count > 0)) { releaseSetMsg("释放数量必须是正整数", "err"); return; }
     if (btn) { btn.disabled = true; btn.textContent = "拉取中…"; }
-    releaseSetMsg("正在拉取当前质检中列表…");
+    releaseSetMsg(`正在拉取当前${scopeLabel}列表…`);
     try {
-      const { items, total, truncated } = await fetchReleasePool(token, releaseTypeCode(type));
-      if (info) info.textContent = `服务端质检中约 ${total} 条${truncated ? "（达到拉取上限，请加类型 / 关键字缩小范围）" : ""}。`;
-      if (!items.length) { releaseSetMsg("当前所选范围内没有质检中数据。", "err"); return; }
+      const { items, total, truncated } = await fetchReleasePool(token, releaseTypeCode(type), statuses);
+      if (info) info.textContent = `服务端${scopeLabel}约 ${total} 条${truncated ? "（达到拉取上限，请加类型 / 关键字缩小范围）" : ""}。`;
+      if (!items.length) { releaseSetMsg(`当前所选范围内没有${scopeLabel}数据。`, "err"); return; }
       const { picked, matched } = pickReleaseItems(items, count, strategy, keyword);
       if (!picked.length) {
-        releaseSetMsg(keyword.trim() ? `没有名称包含“${keyword.trim()}”的质检中数据。` : "没有可选取的数据。", "err");
+        releaseSetMsg(keyword.trim() ? `没有名称包含“${keyword.trim()}”的${scopeLabel}数据。` : "没有可选取的数据。", "err");
         return;
       }
       const names = releaseNamesOf(picked);
@@ -2995,8 +3021,9 @@
       const typeText = type === "driving" ? "仅行车 OCC" : type === "parking" ? "仅泊车 OCC" : "行车 + 泊车";
       await releaseRunCheck(names, {
         skipZero: true,
-        confirmHint: "请核对预选范围与命中数；确认后这些名称下的质检中任务会被释放，不可撤销。",
-        leadHtml: (hit) => `按数量选取（${typeText} · ${stratText}${keyword.trim() ? ` · 名称含“${esc(keyword.trim())}”` : ""}）：匹配 ${matched} 条，选中 ${picked.length} 条${picked.length < count ? `（不足 ${count}，按实际选取）` : ""}，去重名称 ${names.length} 个，服务端命中 <span style="color:#b91c1c">${hit}</span> 条。`
+        scope: scopeKey,
+        confirmHint: `请核对预选范围、释放范围（${scopeLabel}）与命中数；确认后这些名称下命中状态的任务会被释放，不可撤销。`,
+        leadHtml: (hit) => `按数量选取（${typeText} · ${stratText} · ${scopeLabel}${keyword.trim() ? ` · 名称含“${esc(keyword.trim())}”` : ""}）：匹配 ${matched} 条，选中 ${picked.length} 条${picked.length < count ? `（不足 ${count}，按实际选取）` : ""}，去重名称 ${names.length} 个，服务端命中 <span style="color:#b91c1c">${hit}</span> 条。`
       });
     } catch (e) {
       releaseSetMsg("拉取 / 预选失败：" + (e && e.message ? e.message : e), "err");
@@ -3007,6 +3034,7 @@
   async function releaseDo() {
     const token = getToken();
     const names = releasePendingNames;
+    const statuses = releasePendingStatuses || RELEASE_SCOPES.all.statuses.slice();
     const btn = $("releaseConfirmBtn");
     const row = $("releaseConfirmRow");
     const resultBox = $("releaseResult");
@@ -3019,7 +3047,7 @@
     try {
       for (let i = 0; i < names.length; i += RELEASE_NAME_BATCH) {
         const group = names.slice(i, i + RELEASE_NAME_BATCH);
-        const j = await sacpPost(token, releaseApiUrl(), releaseQueryDTO(group));
+        const j = await sacpPost(token, releaseApiUrl(), releaseQueryDTO(group, statuses));
         const n = Number((j && j.data) || 0) || 0;
         released += n;
         groups.push({ from: i + 1, to: i + group.length, n });
@@ -3090,6 +3118,16 @@
       const rb = $("releaseResult");
       if (rb) { rb.hidden = true; rb.innerHTML = ""; }
       releaseSetMsg("");
+    });
+  });
+  // 释放状态范围一改，旧预检 / 确认立即作废，必须按新范围重新查命中，避免按旧状态误释放
+  document.querySelectorAll('#moreRelease input[name="releaseScope"]').forEach(radio => {
+    radio.addEventListener("change", () => {
+      if (!radio.checked) return;
+      releaseResetConfirm();
+      const rb = $("releaseResult");
+      if (rb) { rb.hidden = true; rb.innerHTML = ""; }
+      releaseSetMsg("释放范围已修改，请重新查询命中。", "");
     });
   });
   // 数量 / 范围 / 方式 / 关键字一改，旧预选确认立即作废，避免按旧条件误释放
