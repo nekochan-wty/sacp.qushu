@@ -167,7 +167,7 @@
 <body>
   <div class="hdr">
     <div class="hdr-left">
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.19-beta.1 先行版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.20-beta.1 先行版</span></h1>
       <div id="cloudNote" class="hint"></div>
     </div>
     <div class="hdr-right">
@@ -485,7 +485,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "346";
+    var v = "348";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
