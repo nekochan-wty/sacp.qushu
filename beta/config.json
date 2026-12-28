@@ -60,13 +60,17 @@
     "qualityUserName": 10,
     "qualityStatusDesc": 9
   },
-  "latestVersion": "3.0.16-beta.2先行版",
+  "latestVersion": "3.0.17-beta.1先行版",
   "channel": "beta",
   "betaGate": true,
   "betaAllowEmployeeNos": ["wx252278"],
   "betaAllowNames": ["吴天宇"],
-  "notice": "【先行版更新】释放入口统一改名为「释放数据」，支持粘贴名称 / 按数量选取；账号胶囊已移到右上角「更新日志」下方。Ctrl+F5 刷新后查看。",
+  "notice": "【先行版更新】修复 CI 泊车 OCC 真值预刷的任务链接与无素材排查版本，选「全部类型」取数后可正常打开编辑器。Ctrl+F5 刷新后查看。",
   "changelog": [
+    {
+      "version": "3.0.17-beta.1先行版",
+      "text": "修复 CI 泊车 OCC 真值预刷的任务链接与无素材排查版本（缓存 341）：新增按任务编码精确匹配的 specVersionCode 映射，CI 泊车使用 CI_OCC_PARKING_PRELABEL_TRAIN_1.0.0，编辑器链接与素材信息查询共用同一推导；列表若直接返回 specVersionCode 则优先采用。质检取数仍用「全部类型」拉取；「仅泊车」精确对应 OCC_PRELABEL，不含独立 CI 编码。取数、导出、数据领取与释放逻辑均不变。"
+    },
     {
       "version": "3.0.16-beta.2先行版",
       "text": "命名与界面微调（缓存 339）：更多功能入口与释放页标题统一为「释放数据」，入口说明补充按数量选取方式，名称模式说明改为与「按数量选取」并列；账号胶囊移至右上角「更新日志」下方（beta.1）。释放接口、预选、分组与二次确认逻辑均不变。"
