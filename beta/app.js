@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.19-beta.1先行版";
+  const VERSION = "3.0.20-beta.1先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1819,7 +1819,7 @@
     // delta 累加凑缺口，循环中不再每轮查账号余量；末批按剩余收窄，台账延迟也不易超领。
     // 显式设置正数硬上限 cap 时，保留每轮实时余量 + 在途修正的保守路径。
     const fastAccum = !(cap > 0);
-    let baseMine = 0;
+    let baseMine = 0, baseDoing = 0, baseRecheck = 0;
     let totalWanted = 0;
     let reportTarget = goal === "amount" ? amount : high;
     try {
@@ -1827,6 +1827,8 @@
         try {
           const pair0 = await queryMyTotalPair(token);
           baseMine = pair0.total;
+          baseDoing = pair0.doing;
+          baseRecheck = pair0.recheck;
         } catch (e) { CLAIM_BG.endReason = "error"; throw e; }
         if (goal === "amount") {
           totalWanted = Math.max(0, Math.floor(amount));
@@ -1836,7 +1838,7 @@
           planned = 0;
           reportTarget = 0;
           bgSync({ target: 0 });
-          claimAutoSetMsg(`当前合计约 ${baseMine} 条，已达目标 ${high}，无需补领 ✓`, "ok");
+          claimAutoSetMsg(`名下未完成约 ${baseMine} 条（质检中 ${baseDoing}、待复检 ${baseRecheck}），已达目标 ${high}，无需补领 ✓`, "ok");
           return;
         } else {
           totalWanted = Math.max(1, Math.floor(high - baseMine));
@@ -1846,11 +1848,11 @@
         bgSync({ target: totalWanted });
         claimAutoSetMsg(goal === "amount"
           ? `按条数领取：本次目标 ${totalWanted} 条，开始…`
-          : `起始合计 ${baseMine} 条，目标 ${high}，约需补 ${totalWanted} 条，开始…`);
+          : `起始质检中 ${baseDoing}、待复检 ${baseRecheck}，共 ${baseMine} 条；目标 ${high}，约需补 ${totalWanted} 条，开始…`);
       }
       while (!CLAIM_AUTO_STOP) {
         let want = 0;
-        let est = null, mine = null, dMine = null, pMine = null;
+        let est = null, mine = null, dMine = null, pMine = null, doingMine = 0, recheckMine = 0;
         if (fastAccum) {
           // 纯累计：剩余 = 本次计划总数 − 已实际到账；不查账号余量、不依赖在途估算。
           const remain = Math.max(0, Math.floor(totalWanted - accumulated));
@@ -1870,6 +1872,7 @@
           try {
             const pair = await queryMyTotalPair(token);
             dMine = pair.driving; pMine = pair.parking; mine = pair.total;
+            doingMine = pair.doing; recheckMine = pair.recheck;
           } catch (e) { CLAIM_BG.endReason = "error"; throw e; }
 
           if (inflight > 0 && lastMine != null) {
@@ -1905,7 +1908,7 @@
           } else {
             if (est >= high) {
               CLAIM_BG.endReason = "reached";
-              claimAutoSetMsg(`账号合计约 ${est} 条（行车${dMine}/泊车${pMine}${inflight > 0 ? `，在途${inflight}` : ""}），已到目标 ${high}，自动补领停止 ✓`, "ok");
+              claimAutoSetMsg(`名下未完成约 ${est} 条（质检中${doingMine}/待复检${recheckMine}${inflight > 0 ? `，在途${inflight}` : ""}），已到目标 ${high}，自动补领停止 ✓`, "ok");
               break;
             }
             const gap = Math.max(0, Math.floor(high - est));
@@ -1915,7 +1918,7 @@
               break;
             }
             want = Math.min(batch, room, gap);
-            if (!waiting) claimAutoSetMsg(`合计 ${mine}${inflight > 0 ? `（在途${inflight}，预估${est}）` : ""} 低于目标 ${high}（还差约 ${gap} 条），按${info.name}库存补领，本轮最多 ${want} 条（硬顶 ${cap}）…`);
+            if (!waiting) claimAutoSetMsg(`名下未完成 ${mine}（质检中${doingMine}/待复检${recheckMine}）${inflight > 0 ? `（在途${inflight}，预估${est}）` : ""} 低于目标 ${high}（还差约 ${gap} 条），按${info.name}库存补领，本轮最多 ${want} 条（硬顶 ${cap}）…`);
           }
         }
         if (want < 1) {
@@ -2056,20 +2059,40 @@
     if (cap > 0 && cap < high) return { error: "硬上限不能低于目标水位（否则永远补不到目标）；如不需要硬上限请填 0" };
     return { token, cfg: { mode: "guard", high, batch, intervalSec, cap, type: CLAIM_TYPE, scope: claimScopeVal() } };
   }
-  // 本人某分类「质检中（qualityStatus=1）」数量；taskTypeCode 必须传单值字符串（数组会 500）
-  async function queryMyDoingTotal(token, typeKey) {
+  // 本人某分类、指定质检状态集合的数量；taskTypeCode 必须传单值字符串（数组会 500）
+  async function queryMyStatusTotal(token, typeKey, statusList) {
     const emp = tokenEmployeeNo(token);
     if (!emp) throw new Error("无法从 TOKEN 解析工号");
     const info = CLAIM_TYPES[typeKey];
     const j = await sacpPost(token, CFG.api || DEFAULT_CONFIG.api, {
       ...BASE_BODY,
       qualityUser: emp,
-      qualityStatusList: [1],
+      qualityStatusList: statusList,
       taskTypeCode: info.code,
       pageNo: 1,
       pageSize: 1
     });
     return Number((j.data || {}).total) || 0;
+  }
+  // 水位守护触发线仍只看「质检中（qualityStatus=1）」
+  function queryMyDoingTotal(token, typeKey) {
+    return queryMyStatusTotal(token, typeKey, [1]);
+  }
+  // 领取范围对应的实际到账状态：领待质检(0)→质检中(1)；领复检(45)→待复检(4/5)；全部→1/4/5。
+  // 复检领取成功后不会变成 1，在途核销若只查 [1] 会把已到账的复检长期挂成在途。
+  function claimSettleStatuses(scope) {
+    const s = normalizeClaimScope(scope);
+    if (s === "45") return [4, 5];
+    if (s === "all") return [1, 4, 5];
+    return [1];
+  }
+  // 本人行车 + 泊车按指定状态集合合计
+  async function queryMyStatusPair(token, statusList) {
+    const [driving, parking] = await Promise.all([
+      queryMyStatusTotal(token, "driving", statusList),
+      queryMyStatusTotal(token, "parking", statusList)
+    ]);
+    return { driving, parking, total: driving + parking };
   }
   // 领取阈值：目标水位 high（默认 300）；硬上限 cap 默认 0 = 不封顶。
   // 仅当用户在「硬上限」显式填写正数时才按 cap 裁剪（建议预留台账延迟/在途缓冲）。
@@ -2094,13 +2117,26 @@
     const v = el ? parseInt(el.value, 10) : NaN;
     return Number.isFinite(v) && v > 0 ? v : 0;
   }
-  // 本人行车 + 泊车「质检中」合计
+  // 「补到账号质检总量」/正数硬顶口径：质检中(1)+待复检(4/5) 都算名下未完成；
+  // doing/recheck 为分项，driving/parking 为两状态之和，total 为总合计。
   async function queryMyTotalPair(token) {
-    const [driving, parking] = await Promise.all([
-      queryMyDoingTotal(token, "driving"),
-      queryMyDoingTotal(token, "parking")
+    const [doingPair, recheckPair] = await Promise.all([
+      queryMyStatusPair(token, [1]),
+      queryMyStatusPair(token, [4, 5])
     ]);
-    return { driving, parking, total: driving + parking };
+    const doing = doingPair.total;
+    const recheck = recheckPair.total;
+    return {
+      driving: doingPair.driving + recheckPair.driving,
+      parking: doingPair.parking + recheckPair.parking,
+      doing,
+      recheck,
+      dDoing: doingPair.driving,
+      pDoing: doingPair.parking,
+      dRecheck: recheckPair.driving,
+      pRecheck: recheckPair.parking,
+      total: doing + recheck
+    };
   }
   // 单次补一批：中间扩散取数 + 提交（提交内每 200 一片）；公共池空/凑不到返回 reason
   async function guardTopUp(token, typeKey, scope, want) {
@@ -2155,33 +2191,43 @@
     // inflight：已提交但合计台账尚未反映的“在途”数量，防止到账延迟时重复领导致超上限
     let inflight = 0;
     let lastTotal = null;
+    let lastSettle = null;
+    // 低水位触发仍只看质检中[1]；在途核销按本次领取范围的实际到账状态（复检会落到4/5）
+    const settleStatuses = claimSettleStatuses(cfg.scope);
+    const settleIsDoing = settleStatuses.length === 1 && settleStatuses[0] === 1;
     let totalFilled = 0, cycle = 0;
     try {
       while (!CLAIM_AUTO_STOP) {
         cycle++;
         const parts = [];
 
-        // 合计口径：行车 + 泊车本人质检中总数
-        let dMine, pMine;
+        // 水位口径：行车+泊车本人质检中[1]（守护触发线不变）；核销口径按领取范围到账状态另查
+        let dMine, pMine, settleTotal;
         try {
-          [dMine, pMine] = await Promise.all([
+          const waterP = Promise.all([
             queryMyDoingTotal(token, "driving"),
             queryMyDoingTotal(token, "parking")
           ]);
+          const settleP = settleIsDoing
+            ? waterP.then(([d, p]) => d + p)
+            : queryMyStatusPair(token, settleStatuses).then(x => x.total);
+          const [[dd, pp], st] = await Promise.all([waterP, settleP]);
+          dMine = dd; pMine = pp; settleTotal = st;
         } catch (e) { CLAIM_BG.endReason = "error"; throw e; }
         const totalMine = dMine + pMine;
 
-        // 用合计增量核销在途；已回到触发线上方则直接视为全部到账（保守方向：宁少领不超领）
+        // 在途按“领取范围对应状态”的到账增量核销；质检中回到触发线上方时保守清零。
         if (inflight > 0) {
-          if (lastTotal != null) {
-            const grown0 = totalMine - lastTotal;
-            if (grown0 > 0) inflight = Math.max(0, inflight - grown0);
+          if (lastSettle != null) {
+            const grownSettle = settleTotal - lastSettle;
+            if (grownSettle > 0) inflight = Math.max(0, inflight - grownSettle);
           }
           if (totalMine > low) inflight = 0;
         }
         lastTotal = totalMine;
-        const est = totalMine + inflight; // 保守预估：当前合计 + 尚未到账的已领数量
-        parts.push(`行车${dMine}/泊车${pMine}，合计${totalMine}${inflight > 0 ? `（在途${inflight}）` : ""}`);
+        lastSettle = settleTotal;
+        const est = totalMine + inflight; // 水位预估：质检中 + 尚未到账的已领数量
+        parts.push(`行车${dMine}/泊车${pMine}质检中${totalMine}${inflight > 0 ? `（在途${inflight}）` : ""}`);
 
         if (est <= low) {
           // 硬上限裁剪（cap=0 时不封顶）：按最保守估计，本批提交后合计也不超过 cap
@@ -2208,22 +2254,27 @@
                     if (gMsg) gMsg.textContent = "";
                   }
                 }
-                await sleep(1500); // 等领取记录落库后复查合计水位
-                let afterTotal = null;
+                await sleep(1500); // 等领取记录落库后复查水位/到账状态
+                let afterTotal = null;   // 质检中[1]，仅展示与水位
+                let afterSettle = null;  // 本次领取对应状态合计，用于核销在途
                 try {
                   const [ad, ap] = await Promise.all([
                     queryMyDoingTotal(token, "driving"),
                     queryMyDoingTotal(token, "parking")
                   ]);
                   afterTotal = ad + ap;
+                  afterSettle = settleIsDoing
+                    ? afterTotal
+                    : (await queryMyStatusPair(token, settleStatuses)).total;
                 } catch (e) {}
-                if (afterTotal != null) {
-                  const grown = Math.max(0, afterTotal - totalMine);
+                if (afterSettle != null) {
+                  const grown = Math.max(0, afterSettle - settleTotal);
                   inflight = Math.max(0, inflight - grown);
-                  lastTotal = afterTotal;
+                  lastSettle = afterSettle;
                 }
-                parts.push(`提交${up.submitted}${afterTotal == null ? "" : `，合计约${afterTotal}`}${inflight > 0 ? `，在途${inflight}` : ""}`);
-                guardSetMsg(`第${cycle}轮 ${fillInfo.name}提交 ${up.submitted} 条，当前合计待做约 ${afterTotal == null ? est + up.submitted : afterTotal} 条；累计补领 ${totalFilled}`, "ok");
+                if (afterTotal != null) lastTotal = afterTotal;
+                parts.push(`提交${up.submitted}${afterTotal == null ? "" : `，质检中约${afterTotal}`}${inflight > 0 ? `，在途${inflight}` : ""}`);
+                guardSetMsg(`第${cycle}轮 ${fillInfo.name}提交 ${up.submitted} 条${afterTotal == null ? "，台账稍后刷新" : `，当前质检中约 ${afterTotal} 条`}；累计补领 ${totalFilled}`, "ok");
               } else if (up.rejected && up.rejected.length) {
                 parts.push(`${fillInfo.name}${up.rejected.length}条被拒`);
                 guardSetMsg(`部分数据被拒（${up.rejected.length} 条：${up.msg || "当前状态不可领"}），下个周期刷新后再试；累计补领 ${totalFilled}`, "");
