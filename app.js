@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.17正式版";
+  const VERSION = "3.0.18正式版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -1268,7 +1268,9 @@
   }
   function claimScopeVal() {
     const r = document.querySelector('#claimScopeBox input[name="claimScope"]:checked');
-    return normalizeClaimScope(r ? r.value : "0");
+    // 默认选中 all（待质检+待复检）；仅在 DOM 异常没有选中项时用 all 兜底。
+    // normalizeClaimScope 对显式 "0" 仍返回 "0"，不影响手动选择“仅待质检”和旧挂机配置回填。
+    return normalizeClaimScope(r ? r.value : "all");
   }
   function claimListUrl() {
     const apis = CFG.claimListApis || DEFAULT_CONFIG.claimListApis;
@@ -2392,6 +2394,7 @@
   }
   $("claimAutoStop").addEventListener("click", requestClaimStop);
   $("claimGuardStop").addEventListener("click", requestClaimStop);
+  let claimScopeChangeTimer = null;
   $("claimScopeBox").addEventListener("change", () => {
     resetClaimConfirm();
     CLAIM_COUNTS = { driving: null, parking: null };
@@ -2399,6 +2402,13 @@
     renderClaimCounts();
     $("claimPoolInfo").textContent = "";
     claimSetMsg("");
+    // 切换范围后静默刷新库存；防抖避免快速连点时请求被 busy 锁跳过。运行中单选框禁用，不会由用户触发。
+    try {
+      clearTimeout(claimScopeChangeTimer);
+      claimScopeChangeTimer = setTimeout(() => {
+        try { Promise.resolve(refreshClaimCounts(true)).catch(() => {}); } catch (e) {}
+      }, 250);
+    } catch (e) {}
   });
   $("claimCount").addEventListener("input", () => {
     // 用户手动输入有效条数即切到「按条数领」；程序化回填不触发 input，不会冲掉 target 模式
