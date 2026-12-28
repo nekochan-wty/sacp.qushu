@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.16正式版";
+  const VERSION = "3.0.17正式版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -223,8 +223,24 @@
   const count = (arr, f) => arr.reduce((m, x) => { const k = f(x); m[k] = (m[k] || 0) + 1; return m; }, {});
   const statusKey = x => `[${x.qualityStatus}] ${statusTextOf(x)}`;
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+  // 编辑器 / 素材接口的训练态 specVersionCode：按任务编码精确映射；列表若直接带 specVersionCode 则优先使用。
+  // 未知类型维持普通泊车兜底，避免影响既有行车 / 泊车链接。
+  const TRAIN_SPEC = {
+    driving: "OCC_DRIVING_PRELABEL_TRAIN_1.0.0",
+    parking: "OCC_PRELABEL_TRAIN_1.0.0",
+    ciParking: "CI_OCC_PARKING_PRELABEL_TRAIN_1.0.0"
+  };
+  function specVersionOf(x) {
+    const direct = x && (x.specVersionCode || x.specVersion);
+    if (typeof direct === "string" && /^[A-Za-z0-9._-]+$/.test(direct) && /_TRAIN_[\d.]+$/i.test(direct)) return direct;
+    const s = `${(x && x.taskTypeCode) || ""} ${(x && x.taskTypeName) || ""}`;
+    // CI 泊车真值预刷（编码形如 CI_OCC_PARKING_PRELABEL）：要求独立 CI 标识 + OCC + 泊车，避免匹配名称里偶然出现的 ci 字母。
+    if (/(^|[^A-Z0-9])CI([^A-Z0-9]|$)/i.test(s) && /OCC/i.test(s) && /PARKING|泊车/i.test(s)) return TRAIN_SPEC.ciParking;
+    if (/DRIVING|行车/i.test(s)) return TRAIN_SPEC.driving;
+    return TRAIN_SPEC.parking;
+  }
   const linkOf = x => x.datasetId
-    ? `https://sacp.seres.cn/vector/?dataId=${x.datasetId}&sourceType=Train&mode=View&specVersionCode=${/DRIVING/i.test(x.taskTypeCode || "") ? "OCC_DRIVING_PRELABEL_TRAIN_1.0.0" : "OCC_PRELABEL_TRAIN_1.0.0"}`
+    ? `https://sacp.seres.cn/vector/?dataId=${x.datasetId}&sourceType=Train&mode=View&specVersionCode=${specVersionOf(x)}`
     : "";
   // 质检取数任务类型：主筛选走服务端 taskTypeCode（单值字符串，传数组会 500；编码与领取/本人余量一致）。
   // taskKindOf 仅用于首页采样校验服务端是否真按类型返回，以及摘要展示，不再拿它本地过滤全量数据。
@@ -448,8 +464,7 @@
   // ---------- 更多功能：无素材数据排查（仅质检中） ----------
   let PROBE_BAD = [], PROBE_ERRS = [];
   function probeVectorUrl(x) {
-    const sp = /DRIVING/i.test(x.taskTypeCode || "") ? "OCC_DRIVING_PRELABEL_TRAIN_1.0.0" : "OCC_PRELABEL_TRAIN_1.0.0";
-    return `https://sacp.seres.cn/gateway/sacp-vector-server/data/info/${x.datasetId}?sourceType=Train&specVersionCode=${sp}`;
+    return `https://sacp.seres.cn/gateway/sacp-vector-server/data/info/${x.datasetId}?sourceType=Train&specVersionCode=${specVersionOf(x)}`;
   }
   function probeSetMsg(text, cls) { const el = $("probeMsg"); if (!el) return; el.textContent = text || ""; el.className = cls || "hint"; }
   function probeCopyMsg(text, cls) { const el = $("probeCopyMsg"); if (!el) return; el.textContent = text || ""; el.className = cls || "hint"; }
