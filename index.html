@@ -166,7 +166,7 @@
 <body>
   <div class="hdr">
     <div class="hdr-left">
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.18 正式版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.19 正式版</span></h1>
     </div>
     <div class="hdr-right">
       <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
@@ -362,7 +362,7 @@
       </button>
       <button type="button" class="more-entry" data-more="release">
         <b>释放数据</b>
-        <span>按名称粘贴或按数量选取本人质检中数据，核对命中条数后确认退回公共池</span>
+        <span>按名称粘贴或按数量选取本人质检中 / 待复检数据，核对命中条数后确认退回公共池</span>
       </button>
     </div>
   </div>
@@ -414,19 +414,25 @@
 
   <div id="moreRelease" hidden>
     <button type="button" class="more-back" data-more-back>← 返回更多功能</button>
-    <div class="sec">释放数据（仅本人「质检中」）</div>
+    <div class="sec">释放数据（本人「质检中 / 待复检」）</div>
     <div class="hint" style="margin:4px 0">
-      可在下方粘贴<b>完整数据集名称</b>（一行一个，也支持逗号 / 分号分隔），或切换到「按数量选取」；先查询命中条数，确认后才会释放。释放等于把任务退回公共池，<b>不能转派给指定同事，也不能撤销</b>。待复检 / 已完成状态不在本功能范围。
+      可在下方粘贴<b>完整数据集名称</b>（一行一个，也支持逗号 / 分号分隔），或切换到「按数量选取」；先查询命中条数，确认后才会释放。释放等于把任务退回公共池，<b>不能转派给指定同事，也不能撤销</b>。已完成（质检通过 / 不通过 / 含告警）不在释放范围。
     </div>
-    <div class="row" style="margin-top:8px;gap:16px">
+    <div class="row" style="margin-top:8px;gap:16px;flex-wrap:wrap">
       <label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="radio" name="releaseMode" value="text" checked style="margin:0"> 粘贴名称</label>
       <label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="radio" name="releaseMode" value="count" style="margin:0"> 按数量选取</label>
+    </div>
+    <div class="row" style="margin-top:8px;gap:14px;flex-wrap:wrap;align-items:center">
+      <span style="font-size:13px;color:#374151">释放范围</span>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="radio" name="releaseScope" value="all" checked style="margin:0"> 全部（质检中 + 待复检）</label>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="radio" name="releaseScope" value="doing" style="margin:0"> 仅质检中</label>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="radio" name="releaseScope" value="recheck" style="margin:0"> 仅待复检</label>
     </div>
 
     <div id="releasePaneText">
       <textarea id="releaseNames" spellcheck="false" placeholder="例如：&#10;S00317_xxx_20261220&#10;S00320_xxx_20261221" style="width:100%;min-height:132px;margin-top:6px;padding:8px 10px;border:1px solid #d6deea;border-radius:10px;font:12px/1.6 ui-monospace,Menlo,Consolas,monospace;resize:vertical;box-sizing:border-box"></textarea>
       <div class="row" style="margin-top:6px;flex-wrap:wrap">
-        <button id="releaseCheckBtn" class="primary" type="button">查询质检中命中</button>
+        <button id="releaseCheckBtn" class="primary" type="button">查询命中数量</button>
         <button id="releaseClearBtn" type="button">清空</button>
       </div>
     </div>
@@ -458,7 +464,7 @@
         <button id="releasePickBtn" class="primary" type="button">拉取并预选</button>
         <span id="releaseCountInfo" class="hint" style="flex:1;min-width:200px"></span>
       </div>
-      <div class="hint" style="margin-top:4px">先拉取你当前质检中列表再选取；按选中数据集名称释放，同一名称若有多条质检中任务会一并计入，最终条数以下方服务端命中数为准。</div>
+      <div class="hint" style="margin-top:4px">先按所选释放范围拉取你当前任务列表再选取；按选中数据集名称释放，同一名称下命中所选状态的任务会一并计入，最终条数以下方服务端命中数为准。</div>
     </div>
 
     <div class="row" style="margin-top:6px">
@@ -468,7 +474,7 @@
     <div id="releaseConfirmRow" class="row" hidden style="margin-top:8px;flex-wrap:wrap;align-items:center">
       <button id="releaseConfirmBtn" type="button" style="background:#dc2626;color:#fff;border:1px solid #b91c1c;border-radius:10px;padding:8px 16px;font-weight:600;cursor:pointer">确认释放</button>
       <button id="releaseCancelBtn" type="button">取消</button>
-      <span class="hint" style="color:#b91c1c">确认后按上述名称释放全部质检中任务，操作不可撤销。</span>
+      <span class="hint" style="color:#b91c1c">确认后按上述名称与所选范围释放全部命中任务，操作不可撤销。</span>
     </div>
     <div id="releaseResult" class="pad" hidden style="margin-top:8px"></div>
   </div>
@@ -478,7 +484,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "345";
+    var v = "347";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
