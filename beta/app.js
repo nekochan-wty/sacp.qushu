@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.17-beta.1先行版";
+  const VERSION = "3.0.17-beta.2先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -2727,7 +2727,7 @@
     const el = $("cloudNote");
     if (el) {
       el.textContent = msg;
-      el.style.color = src === "cloud" ? "#137333" : (src === "off" ? "#777" : "#b06000");
+      el.style.color = src === "cloud" ? "#86efac" : (src === "off" ? "rgba(219,234,254,.78)" : "#fcd34d");
     }
     // 公告弹窗在启动段按已读标记自动弹一次；右上角「更新日志」按钮可随时手动查看全文
   }
