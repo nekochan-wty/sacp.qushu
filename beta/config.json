@@ -60,13 +60,21 @@
     "qualityUserName": 10,
     "qualityStatusDesc": 9
   },
-  "latestVersion": "3.0.17-beta.1先行版",
+  "latestVersion": "3.0.17-beta.2先行版",
   "channel": "beta",
   "betaGate": true,
-  "betaAllowEmployeeNos": ["wx252278"],
-  "betaAllowNames": ["吴天宇"],
-  "notice": "【先行版更新】修复 CI 泊车 OCC 真值预刷的任务链接与无素材排查版本，选「全部类型」取数后可正常打开编辑器。Ctrl+F5 刷新后查看。",
+  "betaAllowEmployeeNos": [
+    "wx252278"
+  ],
+  "betaAllowNames": [
+    "吴天宇"
+  ],
+  "notice": "【先行版更新】顶部“云配置”状态移入蓝色标题栏，弹窗更紧凑。Ctrl+F5 刷新后查看。",
   "changelog": [
+    {
+      "version": "3.0.17-beta.2先行版",
+      "text": "界面微调（缓存 343）：将“云配置：已加载 / 未启用 / 加载失败”状态行从标题栏下方移入蓝色标题栏，作为标题下方的浅色小字，不再单独占一整行；加载失败与“云端已更新”提示在标题栏内自动换行。取数、领取、释放与导出逻辑均不变。"
+    },
     {
       "version": "3.0.17-beta.1先行版",
       "text": "修复 CI 泊车 OCC 真值预刷的任务链接与无素材排查版本（缓存 341）：新增按任务编码精确匹配的 specVersionCode 映射，CI 泊车使用 CI_OCC_PARKING_PRELABEL_TRAIN_1.0.0，编辑器链接与素材信息查询共用同一推导；列表若直接返回 specVersionCode 则优先采用。质检取数仍用「全部类型」拉取；「仅泊车」精确对应 OCC_PRELABEL，不含独立 CI 编码。取数、导出、数据领取与释放逻辑均不变。"
