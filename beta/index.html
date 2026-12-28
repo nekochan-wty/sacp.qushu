@@ -9,7 +9,8 @@
   body > * { position: relative; z-index: 1; }
   h1 { font-size: 15px; margin: 0; color: #fff; letter-spacing: .3px; }
   .hdr { position: relative; display: flex; align-items: flex-start; justify-content: space-between; margin: 0 0 10px; gap: 8px; background: linear-gradient(135deg, #16306b 0%, #2b5cb8 100%); color: #fff; border-radius: 14px; padding: 14px 14px 12px; box-shadow: 0 6px 18px rgba(22,48,107,.22); overflow: hidden; }
-  .hdr-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .hdr-left { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
+  #cloudNote { margin: 0; max-width: 100%; font-size: 11px; line-height: 1.45; color: rgba(219,234,254,.82); word-break: break-word; }
   .hdr-right { display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start; gap: 6px; flex-shrink: 0; }
   #verTag { color: #dbeafe; }
   /* 顶部紧凑账号胶囊：点击弹出 TOKEN 浮层，内部仍复用原 #acctBox */
@@ -166,7 +167,8 @@
 <body>
   <div class="hdr">
     <div class="hdr-left">
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.17-beta.1 先行版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.17-beta.2 先行版</span></h1>
+      <div id="cloudNote" class="hint"></div>
     </div>
     <div class="hdr-right">
       <button id="logBtn" type="button" title="查看更新日志">更新日志</button>
@@ -175,7 +177,6 @@
       </button>
     </div>
   </div>
-  <div id="cloudNote" class="hint" style="margin:0 0 4px;"></div>
   <div class="tabs" role="tablist">
     <button type="button" class="tab active" data-panel="panelQuality">质检取数</button>
     <button type="button" class="tab" data-panel="panelClaim">数据领取</button>
@@ -478,7 +479,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "341";
+    var v = "343";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
