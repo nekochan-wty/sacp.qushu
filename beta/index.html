@@ -163,19 +163,21 @@
   .tab, .claim-type { animation: jellyPop .45s cubic-bezier(.34,1.56,.64,1); }
   .claim-type.active { transform: scale(1.02); }
   /* ===== 质检批开面板：控件 / 间距 / 表格统一收敛（仅作用域 #moreOpen，不改布局骨架） ===== */
-  #moreOpen .open-label { white-space: nowrap; font-size: 13px; color: #374151; }
+  #moreOpen .open-label { white-space: nowrap; font-size: 12px; color: #374151; }
   #moreOpen select,
   #moreOpen input[type=text],
   #moreOpen input[type=number] {
-    height: 30px; padding: 5px 9px; border: 1px solid #d6deea; border-radius: 8px;
-    font-size: 12.5px; background: #fff; box-sizing: border-box;
+    height: 28px; padding: 4px 8px; border: 1px solid #d6deea; border-radius: 8px;
+    font-size: 12px; background: #fff; box-sizing: border-box;
   }
-  #moreOpen select { padding: 5px 7px; min-width: 96px; }
+  #moreOpen select { padding: 4px 7px; min-width: 92px; }
   #moreOpen .open-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; margin-top: 4px; }
   #moreOpen .open-opts { display: flex; flex: 1 1 auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-  #moreOpen .open-preset { padding: 4px 10px; font-size: 12px; border: 1px solid #d6deea; border-radius: 8px; background: #f3f6fb; color: #1f2329; }
+  #moreOpen .opts label { font-size: 12px; }
+  #moreOpen .open-preset { padding: 3px 9px; font-size: 11.5px; border: 1px solid #d6deea; border-radius: 8px; background: #f3f6fb; color: #1f2329; }
   #moreOpen .open-preset:hover { background: #e8effa; }
   #moreOpen .open-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+  #moreOpen .open-actions button { font-size: 12px; padding: 5px 10px; }
   #moreOpen .open-actions .open-aux { margin-left: 4px; }
   #openTable th { white-space: nowrap; }
   #openTable thead th { position: sticky; top: 0; z-index: 1; }
@@ -598,7 +600,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "359";
+    var v = "360";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
