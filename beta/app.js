@@ -3198,7 +3198,7 @@
   });
   // ---------- 更多功能：质检批开（批量打开质检页） ----------
   let OPEN_ROWS = [], OPEN_TAB_IDS = [], OPEN_STOP = false, OPEN_RUNNING = false;
-  const OPEN_PAGE_SIZE = 200, OPEN_CLAIM_BATCH = 200, OPEN_MAX_PAGES = 60;
+  const OPEN_PAGE_SIZE = 200, OPEN_MAX_PAGES = 60;
   function openMsg(text, cls) { const el = $("openMsg"); if (!el) return; el.textContent = text || ""; el.className = "hint" + (cls ? " " + cls : ""); }
   function openBar(done, total) { const b = $("openBar"); if (b) b.style.width = total ? Math.round(done / total * 100) + "%" : "0"; }
   function openCheckedStatuses() {
@@ -3297,19 +3297,6 @@
       : "还没有数据，先点「拉取预览」";
     const ob = $("openBtnOpen"); if (ob) ob.disabled = OPEN_RUNNING || picked === 0;
   }
-  async function openClaimItems(token, items) {
-    const ids = items.map(x => x.id != null ? x.id : x.datasetId).filter(v => v != null);
-    if (!ids.length) return 0;
-    const url = CFG.claimApi || DEFAULT_CONFIG.claimApi;
-    let done = 0;
-    for (let i = 0; i < ids.length; i += OPEN_CLAIM_BATCH) {
-      const chunk = ids.slice(i, i + OPEN_CLAIM_BATCH);
-      openMsg(`正在领取… ${i + 1}–${Math.min(i + chunk.length, ids.length)} / ${ids.length}`);
-      await sacpPost(token, url, { dataType: 2, datasetIds: chunk });
-      done += chunk.length;
-    }
-    return done;
-  }
   async function openDoOpen() {
     const token = getToken();
     if (!token) { openMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
@@ -3321,18 +3308,14 @@
     const ob = $("openBtnOpen"), st = $("openBtnStop"), fch = $("openBtnFetch");
     if (ob) ob.disabled = true; if (st) st.disabled = false; if (fch) fch.disabled = true;
     try {
-      if ($("openClaimFirst").checked) await openClaimItems(token, items);
       const delay = Math.max(0, parseInt($("openDelay").value, 10) || 0);
-      const active = $("openActive").checked, newWin = $("openNewWin").checked;
-      let winId = null;
       for (let k = 0; k < items.length; k++) {
         if (OPEN_STOP) break;
         const x = items[k];
         const line = document.querySelector(`#openTbody tr[data-i="${picked[k].i}"] .open-res`);
         const url = linkOf(x);
         if (!url) { if (line) { line.textContent = "缺 datasetId"; line.style.color = "#d83931"; } continue; }
-        const res = await extSend("open-tab", { url, active, newWindow: newWin && winId == null, windowId: winId });
-        if (res && res.windowId != null) winId = res.windowId;
+        const res = await extSend("open-tab", { url });
         if (res && res.ok) { if (res.tabId) OPEN_TAB_IDS.push(res.tabId); if (line) { line.textContent = "已打开"; line.style.color = "#15803d"; } }
         else { if (line) { line.textContent = "失败"; line.style.color = "#d83931"; } }
         openBar(k + 1, items.length);
