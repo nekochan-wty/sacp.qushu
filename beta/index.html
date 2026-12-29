@@ -134,6 +134,14 @@
   #cols { display: flex; flex-wrap: wrap; gap: 2px 12px; }
   #preview { margin-top: 8px; padding: 6px 8px; background: rgba(255,255,255,.72); border: 1px solid #dbe3ef; border-radius: 8px; font-size: 12px; white-space: pre-line; }
   #preview b { font-size: 13px; }
+  /* ===== 取数主面板：日期/时段并排，拉取内容/任务类型并排 ===== */
+  #panelQuality .q-daterow { flex-wrap: nowrap; gap: 8px; }
+  #panelQuality .q-daterow input[type=date] { flex: 1 1 118px; min-width: 0; }
+  #panelQuality .q-daterow input[type=time] { flex: 0 0 76px; width: 76px; }
+  #panelQuality .q-typerow { display: flex; gap: 10px; margin-top: 4px; align-items: flex-start; }
+  #panelQuality .q-mode { flex: 1 1 auto; min-width: 0; }
+  #panelQuality .q-task { flex: 0 0 104px; }
+  #panelQuality .q-task label { margin: 0 0 3px; }
   #ledgerDate { width: 140px; }
   .pad { margin-top: 4px; }
   #claimMsg.err { color: #d83931; }
@@ -237,28 +245,32 @@
 
   <section id="panelQuality" class="panel">
   <div class="sec">① 拉取条件</div>
-  <label for="pullDate">日期（选「完成」时按这天的完成时间 finishTime 筛；默认今天）</label>
-  <input id="pullDate" type="date">
-  <label>时间段（选填，只看几点到几点；完成按完成时间 finishTime，质检中按领取时间 claimTime；留空 = 不限）</label>
-  <div class="row" style="margin-top:0">
+  <label for="pullDate">日期（完成按 finishTime、默认今天）；时间段选填（完成按 finishTime、质检中按 claimTime，留空全天）</label>
+  <div class="row q-daterow" style="margin-top:0">
+    <input id="pullDate" type="date">
     <input id="timeFrom" type="time">
     <span class="hint">到</span>
     <input id="timeTo" type="time">
-    <span class="hint">留空 = 全天</span>
   </div>
-  <label>拉取内容（质检中、待复检可一起多选；「完成」和「全部状态」为单独模式，选中会自动取消其它项）</label>
-  <div class="opts" id="modeBox">
-    <label><input type="checkbox" name="mode" value="done" checked>完成（按所选日期 finishTime 筛，单独拉取）</label>
-    <label><input type="checkbox" name="mode" value="zj">质检中（全部，不过滤日期，按领取时间）</label>
-    <label><input type="checkbox" name="mode" value="fj">待复检（全部，不过滤日期，按领取时间）</label>
-    <label><input type="checkbox" name="mode" value="all">全部状态（不过滤，最慢，单独拉取）</label>
+  <div class="q-typerow">
+    <div class="q-mode">
+      <label>拉取内容（质检中/待复检可多选；完成、全部状态为单独模式，选中自动取消其它项）</label>
+      <div class="opts" id="modeBox">
+        <label><input type="checkbox" name="mode" value="done" checked>完成（按所选日期 finishTime 筛，单独拉取）</label>
+        <label><input type="checkbox" name="mode" value="zj">质检中（全部，不过滤日期，按领取时间）</label>
+        <label><input type="checkbox" name="mode" value="fj">待复检（全部，不过滤日期，按领取时间）</label>
+        <label><input type="checkbox" name="mode" value="all">全部状态（不过滤，最慢，单独拉取）</label>
+      </div>
+    </div>
+    <div class="q-task">
+      <label for="taskTypeFilter">任务类型</label>
+      <select id="taskTypeFilter" style="width:100%">
+        <option value="">全部类型</option>
+        <option value="driving">仅行车</option>
+        <option value="parking">仅泊车</option>
+      </select>
+    </div>
   </div>
-  <label for="taskTypeFilter">任务类型（按类型从服务端筛选后再拉取；默认全部，不影响数据领取）</label>
-  <select id="taskTypeFilter" style="width:210px">
-    <option value="">全部类型（不筛选）</option>
-    <option value="driving">仅行车</option>
-    <option value="parking">仅泊车</option>
-  </select>
   <label for="limitNum">数量上限（选填，只要前 N 条；留空 = 全部。例如拉了 400 条只要 100 条就填 100，凑够 100 条会停止翻页不浪费）</label>
   <input id="limitNum" type="number" min="1" placeholder="例如 100" style="width:110px">
   <div class="row">
@@ -601,7 +613,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "361";
+    var v = "362";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
