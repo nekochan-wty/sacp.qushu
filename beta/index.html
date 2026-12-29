@@ -162,6 +162,25 @@
   @keyframes jellyPop { 0% { transform: scale(.92); } 55% { transform: scale(1.04); } 75% { transform: scale(.98); } 100% { transform: scale(1); } }
   .tab, .claim-type { animation: jellyPop .45s cubic-bezier(.34,1.56,.64,1); }
   .claim-type.active { transform: scale(1.02); }
+  /* ===== 质检批开面板：控件 / 间距 / 表格统一收敛（仅作用域 #moreOpen，不改布局骨架） ===== */
+  #moreOpen .open-label { white-space: nowrap; font-size: 13px; color: #374151; }
+  #moreOpen select,
+  #moreOpen input[type=text],
+  #moreOpen input[type=number] {
+    height: 30px; padding: 5px 9px; border: 1px solid #d6deea; border-radius: 8px;
+    font-size: 12.5px; background: #fff; box-sizing: border-box;
+  }
+  #moreOpen select { padding: 5px 7px; min-width: 96px; }
+  #moreOpen .open-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 6px; }
+  #moreOpen .open-opts { flex: 1 1 auto; flex-direction: row; flex-wrap: wrap; gap: 4px 14px; }
+  #moreOpen .open-preset { padding: 4px 10px; font-size: 12px; border: 1px solid #d6deea; border-radius: 8px; background: #f3f6fb; color: #1f2329; }
+  #moreOpen .open-preset:hover { background: #e8effa; }
+  #moreOpen .open-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+  #moreOpen .open-actions .open-aux { margin-left: 4px; }
+  #openTable th { white-space: nowrap; }
+  #openTable thead th { position: sticky; top: 0; z-index: 1; }
+  #openTbody td.nm { word-break: break-all; min-width: 130px; }
+  #openTbody td { vertical-align: middle; }
 </style>
 </head>
 <body>
@@ -490,9 +509,9 @@
     <div class="sec">质检批开（批量打开质检页）</div>
     <div class="hint" style="margin:4px 0">按下方筛选拉取本人任务列表，预览勾选后逐个打开质检页；<b>打开页面不等于领取</b>，需要先挂到自己名下就勾「先领取再打开」。链接与取数页「任务链接」一致，按任务类型自动选规格。</div>
 
-    <div class="row" style="flex-wrap:wrap;gap:6px 16px">
-      <span style="font-size:13px;color:#374151">质检状态</span>
-      <div class="opts" style="flex-direction:row;flex-wrap:wrap;gap:4px 14px" id="openStBox">
+    <div class="open-row">
+      <label class="open-label">质检状态</label>
+      <div class="opts open-opts" id="openStBox">
         <label><input type="checkbox" name="openSt" value="0">待质检（0）</label>
         <label><input type="checkbox" name="openSt" value="1">质检中（1）</label>
         <label><input type="checkbox" name="openSt" value="4" checked>待复检（4）</label>
@@ -501,24 +520,24 @@
       </div>
     </div>
 
-    <div class="row" style="flex-wrap:wrap;gap:8px 12px">
-      <input id="openKw" type="text" placeholder="名称包含关键字（可留空）" style="flex:1;min-width:200px;padding:6px 9px;border:1px solid #d6deea;border-radius:8px;font-size:12px">
-      <label style="white-space:nowrap;font-size:13px">分类
-        <select id="openType" style="margin-left:4px;padding:5px 7px;border:1px solid #d0d3d6;border-radius:6px;font-size:12px">
+    <div class="open-row">
+      <input id="openKw" type="text" placeholder="名称包含关键字（可留空）" style="flex:1 1 100%;min-width:200px">
+      <label class="open-label">分类
+        <select id="openType">
           <option value="all">全部</option>
           <option value="driving">仅行车 OCC</option>
           <option value="parking">仅泊车 OCC</option>
         </select>
       </label>
-      <label style="white-space:nowrap;font-size:13px">选取
-        <select id="openStrategy" style="margin-left:4px;padding:5px 7px;border:1px solid #d0d3d6;border-radius:6px;font-size:12px">
+      <label class="open-label">选取
+        <select id="openStrategy">
           <option value="head">最前开始</option>
           <option value="center" selected>中间向两侧</option>
           <option value="random">随机</option>
         </select>
       </label>
-      <label style="white-space:nowrap;font-size:13px">排序
-        <select id="openOrder" style="margin-left:4px;padding:5px 7px;border:1px solid #d0d3d6;border-radius:6px;font-size:12px">
+      <label class="open-label">排序
+        <select id="openOrder">
           <option value="api" selected>后台默认</option>
           <option value="nameAsc">名称升序</option>
           <option value="nameDesc">名称降序</option>
@@ -526,50 +545,50 @@
       </label>
     </div>
 
-    <div class="row" style="flex-wrap:wrap;gap:8px 12px">
-      <label style="white-space:nowrap;font-size:13px">打开数量
-        <input id="openCount" type="number" min="1" max="200" value="10" style="width:76px;margin-left:4px;padding:5px 7px;border:1px solid #d0d3d6;border-radius:6px;font-size:12px">
+    <div class="open-row">
+      <label class="open-label">打开数量
+        <input id="openCount" type="number" min="1" max="200" value="10" style="width:76px">
       </label>
-      <div class="opts" style="flex-direction:row;gap:6px" id="openPresets">
-        <button type="button" data-n="1" style="padding:4px 10px;font-size:12px;border:1px solid #d0d3d6;border-radius:6px;background:#f3f6fb">1</button>
-        <button type="button" data-n="5" style="padding:4px 10px;font-size:12px;border:1px solid #d0d3d6;border-radius:6px;background:#f3f6fb">5</button>
-        <button type="button" data-n="10" style="padding:4px 10px;font-size:12px;border:1px solid #d0d3d6;border-radius:6px;background:#f3f6fb">10</button>
-        <button type="button" data-n="20" style="padding:4px 10px;font-size:12px;border:1px solid #d0d3d6;border-radius:6px;background:#f3f6fb">20</button>
-        <button type="button" data-n="50" style="padding:4px 10px;font-size:12px;border:1px solid #d0d3d6;border-radius:6px;background:#f3f6fb">50</button>
+      <div class="opts open-opts" id="openPresets">
+        <button type="button" class="open-preset" data-n="1">1</button>
+        <button type="button" class="open-preset" data-n="5">5</button>
+        <button type="button" class="open-preset" data-n="10">10</button>
+        <button type="button" class="open-preset" data-n="20">20</button>
+        <button type="button" class="open-preset" data-n="50">50</button>
       </div>
-      <label style="white-space:nowrap;font-size:13px">标签间隔(ms)
-        <input id="openDelay" type="number" min="0" step="50" value="400" style="width:80px;margin-left:4px;padding:5px 7px;border:1px solid #d0d3d6;border-radius:6px;font-size:12px">
+      <label class="open-label">标签间隔(ms)
+        <input id="openDelay" type="number" min="0" step="50" value="400" style="width:80px">
       </label>
     </div>
 
-    <div class="opts" style="flex-direction:row;flex-wrap:wrap;gap:4px 16px;margin-top:6px">
+    <div class="opts open-opts" style="margin-top:6px">
       <label><input type="checkbox" id="openClaimFirst"> 先领取再打开（挂到自己名下）</label>
       <label><input type="checkbox" id="openActive"> 打开时切到该标签（默认后台打开不抢焦点）</label>
       <label><input type="checkbox" id="openNewWin"> 全部打开到一个新窗口</label>
     </div>
 
-    <div class="row" style="flex-wrap:wrap">
+    <div class="open-actions">
       <button id="openBtnFetch" class="primary" type="button">拉取预览</button>
       <button id="openBtnOpen" type="button" disabled>立即打开</button>
       <button id="openBtnStop" type="button" disabled>停止</button>
-      <button id="openBtnCopy" type="button">复制链接清单</button>
-      <button id="openBtnClose" type="button">关掉本页开的标签</button>
+      <button id="openBtnCopy" class="open-aux" type="button">复制链接清单</button>
+      <button id="openBtnClose" class="open-aux" type="button">关掉本页开的标签</button>
       <span id="openMsg" class="hint" style="flex:1;min-width:160px"></span>
     </div>
     <div style="height:6px;background:#eef1ef;border-radius:4px;overflow:hidden;margin-top:8px"><i id="openBar" style="display:block;height:100%;width:0;background:linear-gradient(90deg,#2563eb,#93c5fd)"></i></div>
 
     <div class="hint" id="openSum" style="margin-top:8px">还没有数据，先点「拉取预览」</div>
     <div style="max-height:420px;overflow:auto;border:1px solid #eef1ef;border-radius:8px;margin-top:6px">
-      <table class="st">
+      <table class="st" id="openTable">
         <thead>
           <tr>
-            <th style="width:34px"><input type="checkbox" id="openCheckAll" checked title="全选/全不选"></th>
-            <th style="width:40px">#</th>
+            <th style="width:30px"><input type="checkbox" id="openCheckAll" checked title="全选/全不选"></th>
+            <th style="width:34px">#</th>
             <th>数据集名称</th>
-            <th style="width:150px">任务类型</th>
-            <th style="width:70px">版本</th>
-            <th style="width:80px">状态</th>
-            <th style="width:90px">结果</th>
+            <th style="width:110px">任务类型</th>
+            <th style="width:66px">版本</th>
+            <th style="width:76px">状态</th>
+            <th style="width:84px">结果</th>
           </tr>
         </thead>
         <tbody id="openTbody"></tbody>
@@ -582,7 +601,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "351";
+    var v = "352";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
