@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.1.0正式版";
+  const VERSION = "3.1.1正式版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -138,6 +138,7 @@
   }
 
   async function callApi(p) {
+    if (CFG.masterOff) throw new Error("功能已停用");
     if (BETA.enabled) {
       const allowed = await betaEnsure();
       if (!allowed) throw new Error("先行版未授权：当前 SACP 账号不在白名单");
@@ -183,7 +184,10 @@
     channel: "",             // "beta" = 先行通道
     betaGate: false,         // 是否启用按 SACP 工号/姓名的前端白名单
     betaAllowEmployeeNos: [],
-    betaAllowNames: []
+    betaAllowNames: [],
+    // 全局熔断总闸：masterOff=true 时全部功能停用，只留提示，不发业务请求、不起自动流程
+    masterOff: false,
+    masterMsg: ""
   };
   let CFG = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
 
@@ -2755,6 +2759,8 @@
       merged.betaGate = j.betaGate === true;
       merged.betaAllowEmployeeNos = Array.isArray(j.betaAllowEmployeeNos) ? j.betaAllowEmployeeNos.map(String) : [];
       merged.betaAllowNames = Array.isArray(j.betaAllowNames) ? j.betaAllowNames.map(String) : [];
+      merged.masterOff = j.masterOff === true;
+      merged.masterMsg = typeof j.masterMsg === "string" ? j.masterMsg : "";
       merged.latestVersion = typeof j.latestVersion === "string" ? j.latestVersion : "";
       merged.notice = typeof j.notice === "string" ? j.notice : "";
       if (Array.isArray(j.changelog)) {
@@ -2805,6 +2811,29 @@
       el.style.color = src === "cloud" ? "#86efac" : (src === "off" ? "rgba(219,234,254,.78)" : "#fcd34d");
     }
     // 公告弹窗在启动段按已读标记自动弹一次；右上角「更新日志」按钮可随时手动查看全文
+  }
+
+  // 全局熔断：总闸开启后禁用全部交互控件、挂停用提示，不发业务请求、不起自动流程
+  function applyMasterKill() {
+    const msg = CFG.masterMsg || "功能已停用，暂不可用";
+    let bar = $("masterKillBar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "masterKillBar";
+      bar.style.cssText = "margin:6px 0;padding:12px;border-radius:10px;background:#7f1d1d;color:#fecaca;font-size:13px;font-weight:600;text-align:center;line-height:1.5;";
+      const tabs = document.querySelector(".tabs");
+      if (tabs && tabs.parentNode) tabs.parentNode.insertBefore(bar, tabs);
+      else document.body.insertBefore(bar, document.body.firstChild);
+    }
+    bar.textContent = msg;
+    document.querySelectorAll("button, select, input, textarea").forEach(el => {
+      el.disabled = true;
+      el.style.pointerEvents = "none";
+    });
+    document.querySelectorAll("a").forEach(el => {
+      el.style.pointerEvents = "none";
+      el.removeAttribute("href");
+    });
   }
 
   const ACK_KEY = "sacp_notice_ack";
@@ -3219,31 +3248,38 @@
     if (t === "all") return true;
     return taskKindOf(x) === t;
   }
-  // 日期筛选：留空不过滤；已完成(2/3/6)按 finishTime，其余按 claimTime 匹配选中日（本地日期）
+  // 完成日期筛选：留空不过滤；按完成时间 finishTime 匹配选中日；进行中无完成时间则放行（本地兜底，状态/类型走服务端）
   function openOnDay(x, day) {
     if (!day) return true;
-    const t = [2, 3, 6].includes(Number(x.qualityStatus)) ? x.finishTime : x.claimTime;
-    if (t == null || t === "") return false;
+    const t = x.finishTime;
+    if (t == null || t === "") return true;
     return fmtDay(new Date(Number(t))) === day;
+  }
+  // 单条是否符合本地筛选（类型/日期/关键字）；状态、类型已随请求下推服务端
+  function openMatchOne(x) {
+    const kw = ($("openKw").value || "").trim().toLowerCase();
+    const day = ($("openDate").value || "").trim();
+    return openTypeMatch(x) && openOnDay(x, day) && (!kw || String(x.datasetName || "").toLowerCase().includes(kw));
   }
   async function openPullPage(token, statuses, pageNo) {
     const emp = tokenEmployeeNo(token);
-    const j = await sacpPost(token, CFG.api || DEFAULT_CONFIG.api, Object.assign({}, BASE_BODY, {
+    const body = Object.assign({}, BASE_BODY, {
       qualityUser: emp || null,
       qualityStatusList: statuses,
       taskTypeCode: openTypeCode(),
       pageNo, pageSize: OPEN_PAGE_SIZE
-    }));
+    });
+    const j = await sacpPost(token, CFG.api || DEFAULT_CONFIG.api, body);
     return j.data || {};
   }
-  async function openFetchCandidates() {
+  async function openFetchCandidates(maxCount) {
     const token = getToken();
     if (!token) throw new Error("请先粘贴或自动获取 TOKEN");
     const statuses = openCheckedStatuses();
     if (!statuses.length) throw new Error("请至少勾选一个质检状态");
     openMsg("正在拉取本人任务列表…");
     const all = [], seen = new Set();
-    let pages = 1;
+    let matched = 0, pages = 1;
     for (let p = 1; p <= OPEN_MAX_PAGES; p++) {
       const d = await openPullPage(token, statuses, p);
       if (p === 1) {
@@ -3251,36 +3287,24 @@
         pages = d.pages ? Number(d.pages) : Math.max(1, Math.ceil(total / OPEN_PAGE_SIZE));
         openMsg(`共 ${total} 条，正在拉取…`);
       }
+      let pageMatched = 0;
       (d.list || []).forEach(x => {
         const k = x.id != null ? x.id : x.datasetId;
         if (k == null || seen.has(k)) return;
         seen.add(k); all.push(x);
+        if (openMatchOne(x)) pageMatched++;
       });
-      if ((d.list || []).length < OPEN_PAGE_SIZE || p >= pages) break;
+      matched += pageMatched;
+      // 凑够要打开的数量就停止翻页，不全量拉回；状态/类型已下推服务端
+      if ((d.list || []).length < OPEN_PAGE_SIZE || p >= pages || (maxCount > 0 && matched >= maxCount)) break;
     }
     return all;
   }
   function openApplyFilters(all) {
-    const kw = ($("openKw").value || "").trim().toLowerCase();
-    const day = ($("openDate").value || "").trim();
-    let list = all.filter(x => openTypeMatch(x) && openOnDay(x, day) && (!kw || String(x.datasetName || "").toLowerCase().includes(kw)));
-    const ord = $("openOrder").value;
-    if (ord === "nameAsc") list.sort((a, b) => String(a.datasetName || "").localeCompare(String(b.datasetName || "")));
-    else if (ord === "nameDesc") list.sort((a, b) => String(b.datasetName || "").localeCompare(String(a.datasetName || "")));
-    return list;
+    return all.filter(openMatchOne);
   }
-  function openCenterOrder(total, idx) { const c = Math.max(0, Math.floor((total - 1) / 2)); const dist = Math.abs(idx - c); return dist * 2 + (idx > c ? 1 : 0); }
   function openPick(list, n) {
-    if (list.length <= n) return list.slice();
-    const st = $("openStrategy").value;
-    if (st === "head") return list.slice(0, n);
-    if (st === "random") {
-      const idx = list.map((_, i) => i);
-      for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
-      return idx.slice(0, n).sort((a, b) => a - b).map(i => list[i]);
-    }
-    const total = list.length;
-    return list.map((x, i) => ({ x, i, d: openCenterOrder(total, i) })).sort((a, b) => a.d - b.d).slice(0, n).sort((a, b) => a.i - b.i).map(o => o.x);
+    return list.slice(0, n);
   }
   function openRender() {
     const tb = $("openTbody"); if (!tb) return;
@@ -3342,9 +3366,9 @@
     if (fch) fch.addEventListener("click", async () => {
       fch.disabled = true;
       try {
-        const all = await openFetchCandidates();
-        const filtered = openApplyFilters(all);
         const n = Math.max(1, parseInt($("openCount").value, 10) || 1);
+        const all = await openFetchCandidates(n);
+        const filtered = openApplyFilters(all);
         OPEN_ROWS = openPick(filtered, n);
         openRender();
         openMsg(`拉到 ${all.length} 条，符合筛选 ${filtered.length} 条，按设置取前 ${OPEN_ROWS.length} 条（可自行勾选）`, "ok");
@@ -3370,15 +3394,22 @@
         } else openMsg("关闭失败：" + ((res && res.error) || "未知"), "err");
       } finally { cl.disabled = false; }
     });
+    const stBox = $("openStBox");
+    if (stBox) stBox.addEventListener("change", (e) => {
+      const t = e.target;
+      if (t && t.name === "openSt" && t.checked) {
+        Array.from(stBox.querySelectorAll('input[name="openSt"]')).forEach(i => {
+          if (i === t) return;
+          // 已完成与其余状态互斥；待质检(0)与质检中(1)互斥
+          if (t.value === "done" || i.value === "done") { i.checked = false; return; }
+          if ((t.value === "0" && i.value === "1") || (t.value === "1" && i.value === "0")) i.checked = false;
+        });
+      }
+    });
     const ca = $("openCheckAll"); if (ca) ca.addEventListener("change", () => {
       const on = ca.checked;
       document.querySelectorAll('#openTbody input.open-pick').forEach(cb => cb.checked = on);
       openSyncSum();
-    });
-    const presets = $("openPresets"); if (presets) presets.addEventListener("click", e => {
-      const b = e.target && e.target.closest ? e.target.closest("[data-n]") : null;
-      if (!b) return;
-      $("openCount").value = b.getAttribute("data-n");
     });
   })();
   // 数量 / 范围 / 方式 / 关键字一改，旧预选确认立即作废，避免按旧条件误释放
@@ -3407,6 +3438,11 @@
   (async () => {
     const cfgSrc = await loadConfig();
     applyConfigUI(cfgSrc);
+    // 全局熔断总闸：开启后直接停用全部功能，只留提示，不起自动流程、不发业务请求
+    if (CFG.masterOff) {
+      applyMasterKill();
+      return;
+    }
     // 先行版门禁：开启后先遮罩校验账号，token 由下方自动获取流程填充，门禁自行轮询等待
     if (CFG.betaGate) {
       BETA.enabled = true;
@@ -3419,6 +3455,7 @@
     const td = fmtDay(new Date());
     $("pullDate").value = td;
     $("ledgerDate").value = td;
+    $("openDate").value = td;
     // 挂机勾选 / 状态镜像 / 后台标签引导先就绪，不被 TOKEN 获取阻塞
     bgInit().catch(() => {});
     let savedTok = "";
