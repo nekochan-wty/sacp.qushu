@@ -572,7 +572,7 @@
       <button id="openBtnOpen" type="button" disabled>立即打开</button>
       <button id="openBtnStop" type="button" disabled>停止</button>
       <button id="openBtnCopy" class="open-aux" type="button">复制链接清单</button>
-      <button id="openBtnClose" class="open-aux" type="button">关掉本页开的标签</button>
+      <button id="openBtnClose" class="open-aux" type="button">关掉全部质检标签</button>
       <span id="openMsg" class="hint" style="flex:1;min-width:160px"></span>
     </div>
     <div style="height:6px;background:#eef1ef;border-radius:4px;overflow:hidden;margin-top:8px"><i id="openBar" style="display:block;height:100%;width:0;background:linear-gradient(90deg,#2563eb,#93c5fd)"></i></div>
@@ -601,7 +601,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "353";
+    var v = "354";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
