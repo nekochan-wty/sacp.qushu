@@ -1161,6 +1161,10 @@
   let CLAIM_PENDING = null;
   let CLAIM_TYPE = "driving";
   let CLAIM_COUNTS = { driving: null, parking: null };
+  // 展示用保守值：后端 total 统计/落库有延迟，短窗口内数值来回跳时不在界面上大起大落；内部领取决策仍用 CLAIM_COUNTS 实时值
+  let CLAIM_SHOWN = { driving: null, parking: null };
+  let CLAIM_COUNT_AT = 0;
+  let CLAIM_COUNT_COOLDOWN = 0;
   let CLAIM_LAST_NAMES = [];
   let CLAIM_COUNT_BUSY = false;
   let CLAIM_AUTO_TIMER = null;
@@ -1471,18 +1475,25 @@
     const box = $("claimConfirm");
     if (box) box.hidden = true;
   }
-  function claimTotalPair() {
-    const d = CLAIM_COUNTS.driving, p = CLAIM_COUNTS.parking;
-    return (d == null || p == null) ? null : d + p;
+  // 库存总数平滑：回升即时显示；下降在短窗口内沿用上次展示值，超时再采用新值，避免界面随后端统计快照来回跳
+  function smoothShown(prev, next) {
+    if (next == null) return prev;
+    if (prev == null) return next;
+    if (next >= prev) return next;
+    return (Date.now() - CLAIM_COUNT_AT < 10000) ? prev : next;
   }
   function renderClaimCounts() {
+    CLAIM_SHOWN.driving = smoothShown(CLAIM_SHOWN.driving, CLAIM_COUNTS.driving);
+    CLAIM_SHOWN.parking = smoothShown(CLAIM_SHOWN.parking, CLAIM_COUNTS.parking);
     const cd = $("cntDriving"), cp = $("cntParking"), ca = $("cntAll");
-    if (cd) cd.textContent = "可用 " + (CLAIM_COUNTS.driving == null ? "--" : CLAIM_COUNTS.driving) + " 条";
-    if (cp) cp.textContent = "可用 " + (CLAIM_COUNTS.parking == null ? "--" : CLAIM_COUNTS.parking) + " 条";
-    if (ca) { const tot = claimTotalPair(); ca.textContent = "可用 " + (tot == null ? "--" : tot) + " 条"; }
+    const sd = CLAIM_SHOWN.driving, sp = CLAIM_SHOWN.parking;
+    if (cd) cd.textContent = "可用 " + (sd == null ? "--" : sd) + " 条";
+    if (cp) cp.textContent = "可用 " + (sp == null ? "--" : sp) + " 条";
+    if (ca) { const tot = (sd == null || sp == null) ? null : sd + sp; ca.textContent = "可用 " + (tot == null ? "--" : tot) + " 条"; }
   }
   async function refreshClaimCounts(silent) {
     if (CLAIM_COUNT_BUSY) return false;
+    if (!silent && Date.now() < CLAIM_COUNT_COOLDOWN) return false; // 手动连击冷却，避免短时间内重复打库存接口；静默轮询不受限
     const token = getToken();
     if (!token) {
       if (!silent) claimSetMsg("请先粘贴或自动获取 TOKEN", "err");
@@ -1500,7 +1511,8 @@
         queryClaimTotal(token, "driving", scope),
         queryClaimTotal(token, "parking", scope)
       ]);
-      CLAIM_COUNTS = { driving: d, parking: p };
+      CLAIM_COUNTS = { driving: d, parking: p }; // 内部领取决策用实时值
+      CLAIM_COUNT_AT = Date.now();
       CLAIM_COUNTS_LOADED = true;
       renderClaimCounts();
       $("claimPoolInfo").textContent = "库存更新 " + new Date().toLocaleTimeString();
@@ -1512,6 +1524,7 @@
       return false;
     } finally {
       CLAIM_COUNT_BUSY = false;
+      if (!silent) CLAIM_COUNT_COOLDOWN = Date.now() + 1500;
       if (btn) btn.disabled = false;
     }
   }
@@ -1570,10 +1583,11 @@
     resetClaimConfirm();
     claimSetMsg("");
     if (CLAIM_TYPE === "all") {
-      const tot = claimTotalPair();
+      const sd = CLAIM_SHOWN.driving, sp = CLAIM_SHOWN.parking;
+      const tot = (sd == null || sp == null) ? null : sd + sp;
       $("claimPoolInfo").textContent = tot == null ? "" : `总池（行车+泊车）可用 ${tot} 条`;
     } else {
-      const c = CLAIM_COUNTS[CLAIM_TYPE];
+      const c = CLAIM_SHOWN[CLAIM_TYPE];
       $("claimPoolInfo").textContent = c == null ? "" : `${CLAIM_TYPES[CLAIM_TYPE].name}可用 ${c} 条`;
     }
   });
@@ -2449,6 +2463,8 @@
   $("claimScopeBox").addEventListener("change", () => {
     resetClaimConfirm();
     CLAIM_COUNTS = { driving: null, parking: null };
+    CLAIM_SHOWN = { driving: null, parking: null };
+    CLAIM_COUNT_AT = 0;
     CLAIM_COUNTS_LOADED = false;
     renderClaimCounts();
     $("claimPoolInfo").textContent = "";
