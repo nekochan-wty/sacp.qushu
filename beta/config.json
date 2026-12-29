@@ -60,7 +60,7 @@
     "qualityUserName": 10,
     "qualityStatusDesc": 9
   },
-  "latestVersion": "3.1.1-beta.3先行版",
+  "latestVersion": "3.1.1-beta.4先行版",
   "channel": "beta",
   "betaGate": true,
   "betaAllowEmployeeNos": [
@@ -71,8 +71,14 @@
     "吴天宇",
     "杨林康"
   ],
-  "notice": "【先行版 3.1.1-beta.3】质检批开：完成日期默认今天，按完成时间匹配，进行中无完成时间放行。Ctrl+F5 刷新后使用。",
+  "masterOff": false,
+  "masterMsg": "",
+  "notice": "【先行版 3.1.1-beta.4】预置全局熔断总闸（远程配置开关，默认关闭）；日常功能不变。Ctrl+F5 刷新后使用。",
   "changelog": [
+    {
+      "version": "3.1.1-beta.4先行版",
+      "text": "预置全局熔断总闸（缓存 367）：远程 config 的 masterOff 开关，默认关闭、功能不变；开启后页面只留停用提示，全部操作控件禁用、不发业务请求、不起挂机/守护/自动领取等后台流程。masterMsg 可自定义停用文案。"
+    },
     {
       "version": "3.1.1-beta.3先行版",
       "text": "批开完成日期（缓存 366）：日期统一按完成时间 finishTime 匹配，进行中无完成时间则放行；日期框默认填今天，标签改为「完成日期」；状态/类型下推与早停翻页逻辑不变。"
