@@ -1164,7 +1164,6 @@
   // 展示用保守值：后端 total 统计/落库有延迟，短窗口内数值来回跳时不在界面上大起大落；内部领取决策仍用 CLAIM_COUNTS 实时值
   let CLAIM_SHOWN = { driving: null, parking: null };
   let CLAIM_COUNT_AT = 0;
-  let CLAIM_COUNT_COOLDOWN = 0;
   let CLAIM_LAST_NAMES = [];
   let CLAIM_COUNT_BUSY = false;
   let CLAIM_AUTO_TIMER = null;
@@ -1492,8 +1491,7 @@
     if (ca) { const tot = (sd == null || sp == null) ? null : sd + sp; ca.textContent = "可用 " + (tot == null ? "--" : tot) + " 条"; }
   }
   async function refreshClaimCounts(silent) {
-    if (CLAIM_COUNT_BUSY) return false;
-    if (!silent && Date.now() < CLAIM_COUNT_COOLDOWN) return false; // 手动连击冷却，避免短时间内重复打库存接口；静默轮询不受限
+    if (CLAIM_COUNT_BUSY) return false; // 查询期间 busy 锁防并发，按钮同步 disabled，结束即可再点
     const token = getToken();
     if (!token) {
       if (!silent) claimSetMsg("请先粘贴或自动获取 TOKEN", "err");
@@ -1524,7 +1522,6 @@
       return false;
     } finally {
       CLAIM_COUNT_BUSY = false;
-      if (!silent) CLAIM_COUNT_COOLDOWN = Date.now() + 1500;
       if (btn) btn.disabled = false;
     }
   }
