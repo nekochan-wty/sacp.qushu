@@ -64,7 +64,8 @@
   "channel": "beta",
   "betaGate": true,
   "betaAllowEmployeeNos": [
-    "wx252278"
+    "wx252278",
+    "wx099908"
   ],
   "betaAllowNames": [
     "吴天宇",
