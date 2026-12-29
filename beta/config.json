@@ -60,7 +60,7 @@
     "qualityUserName": 10,
     "qualityStatusDesc": 9
   },
-  "latestVersion": "3.0.20-beta.1先行版",
+  "latestVersion": "3.1.1-beta.1先行版",
   "channel": "beta",
   "betaGate": true,
   "betaAllowEmployeeNos": [
@@ -71,8 +71,12 @@
     "吴天宇",
     "杨林康"
   ],
-  "notice": "【先行版更新】批开面板加日期筛选、去掉版本列；标题栏版本号一排显示不折行。Ctrl+F5 刷新后使用。",
+  "notice": "【先行版 3.1.1-beta.1】跟随正式 3.1.0：批开日期筛选、去版本列、标题栏一排显示、一键枚举关标签。Ctrl+F5 刷新后使用。",
   "changelog": [
+    {
+      "version": "3.1.1-beta.1先行版",
+      "text": "版本基线推进（缓存 358）：跟随正式 3.1.0，先行版升至 3.1.1-beta.1；含批开日期筛选、去掉版本列、标题栏版本号一排显示、一键枚举关闭全部质检标签（保留平台主页）。"
+    },
     {
       "version": "3.0.20-beta.1先行版",
       "text": "标题栏（缓存 357）：标题与版本号强制一排显示、不再折行，版本号字号微调。"
