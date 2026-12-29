@@ -163,20 +163,21 @@
   .tab, .claim-type { animation: jellyPop .45s cubic-bezier(.34,1.56,.64,1); }
   .claim-type.active { transform: scale(1.02); }
   /* ===== 质检批开面板：控件 / 间距 / 表格统一收敛（仅作用域 #moreOpen，不改布局骨架） ===== */
-  #moreOpen .open-label { white-space: nowrap; font-size: 12px; color: #374151; }
+  #moreOpen .open-label { white-space: nowrap; font-size: 12px; color: #374151; margin: 2px 0; }
   #moreOpen select,
   #moreOpen input[type=text],
-  #moreOpen input[type=number] {
-    height: 28px; padding: 4px 8px; border: 1px solid #d6deea; border-radius: 8px;
+  #moreOpen input[type=number],
+  #moreOpen input[type=date] {
+    height: 28px; padding: 3px 7px; border: 1px solid #d6deea; border-radius: 8px;
     font-size: 12px; background: #fff; box-sizing: border-box;
   }
-  #moreOpen select { padding: 4px 7px; min-width: 92px; }
-  #moreOpen .open-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; margin-top: 4px; }
-  #moreOpen .open-opts { display: flex; flex: 1 1 auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-  #moreOpen .opts label { font-size: 12px; }
+  #moreOpen select { padding: 3px 6px; min-width: 84px; }
+  #moreOpen .open-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 3px; }
+  #moreOpen .open-opts { display: flex; flex: 1 1 auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
+  #moreOpen .opts label { font-size: 12px; margin: 2px 0; }
   #moreOpen .open-preset { padding: 3px 9px; font-size: 11.5px; border: 1px solid #d6deea; border-radius: 8px; background: #f3f6fb; color: #1f2329; }
   #moreOpen .open-preset:hover { background: #e8effa; }
-  #moreOpen .open-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+  #moreOpen .open-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 5px; }
   #moreOpen .open-actions button { font-size: 12px; padding: 5px 10px; }
   #moreOpen .open-actions .open-aux { margin-left: 4px; }
   #openTable th { white-space: nowrap; }
@@ -525,7 +526,7 @@
     <div class="open-row">
       <input id="openKw" type="text" placeholder="名称包含关键字（可留空）" style="flex:1 1 170px;min-width:160px">
       <label class="open-label">日期
-        <input id="openDate" type="date" style="width:132px">
+        <input id="openDate" type="date" style="width:120px">
       </label>
       <label class="open-label">分类
         <select id="openType">
@@ -600,7 +601,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "360";
+    var v = "361";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
