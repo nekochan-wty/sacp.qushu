@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.0.20正式版";
+  const VERSION = "3.1.0正式版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -3198,7 +3198,7 @@
   });
   // ---------- 更多功能：质检批开（批量打开质检页） ----------
   let OPEN_ROWS = [], OPEN_TAB_IDS = [], OPEN_STOP = false, OPEN_RUNNING = false;
-  const OPEN_PAGE_SIZE = 200, OPEN_CLAIM_BATCH = 200, OPEN_MAX_PAGES = 60;
+  const OPEN_PAGE_SIZE = 200, OPEN_MAX_PAGES = 60;
   function openMsg(text, cls) { const el = $("openMsg"); if (!el) return; el.textContent = text || ""; el.className = "hint" + (cls ? " " + cls : ""); }
   function openBar(done, total) { const b = $("openBar"); if (b) b.style.width = total ? Math.round(done / total * 100) + "%" : "0"; }
   function openCheckedStatuses() {
@@ -3218,6 +3218,13 @@
     const t = $("openType").value;
     if (t === "all") return true;
     return taskKindOf(x) === t;
+  }
+  // 日期筛选：留空不过滤；已完成(2/3/6)按 finishTime，其余按 claimTime 匹配选中日（本地日期）
+  function openOnDay(x, day) {
+    if (!day) return true;
+    const t = [2, 3, 6].includes(Number(x.qualityStatus)) ? x.finishTime : x.claimTime;
+    if (t == null || t === "") return false;
+    return fmtDay(new Date(Number(t))) === day;
   }
   async function openPullPage(token, statuses, pageNo) {
     const emp = tokenEmployeeNo(token);
@@ -3255,7 +3262,8 @@
   }
   function openApplyFilters(all) {
     const kw = ($("openKw").value || "").trim().toLowerCase();
-    let list = all.filter(x => openTypeMatch(x) && (!kw || String(x.datasetName || "").toLowerCase().includes(kw)));
+    const day = ($("openDate").value || "").trim();
+    let list = all.filter(x => openTypeMatch(x) && openOnDay(x, day) && (!kw || String(x.datasetName || "").toLowerCase().includes(kw)));
     const ord = $("openOrder").value;
     if (ord === "nameAsc") list.sort((a, b) => String(a.datasetName || "").localeCompare(String(b.datasetName || "")));
     else if (ord === "nameDesc") list.sort((a, b) => String(b.datasetName || "").localeCompare(String(a.datasetName || "")));
@@ -3282,7 +3290,6 @@
         <td>${i + 1}</td>
         <td class="nm" title="${esc(r.datasetName)}">${esc(r.datasetName)}</td>
         <td>${esc(r.taskTypeName || "")}</td>
-        <td>${esc(r.version || "")}</td>
         <td>${esc(statusTextOf(r))}</td>
         <td class="open-res" style="color:#8a8f99">—</td>
       </tr>`).join("");
@@ -3297,19 +3304,6 @@
       : "还没有数据，先点「拉取预览」";
     const ob = $("openBtnOpen"); if (ob) ob.disabled = OPEN_RUNNING || picked === 0;
   }
-  async function openClaimItems(token, items) {
-    const ids = items.map(x => x.id != null ? x.id : x.datasetId).filter(v => v != null);
-    if (!ids.length) return 0;
-    const url = CFG.claimApi || DEFAULT_CONFIG.claimApi;
-    let done = 0;
-    for (let i = 0; i < ids.length; i += OPEN_CLAIM_BATCH) {
-      const chunk = ids.slice(i, i + OPEN_CLAIM_BATCH);
-      openMsg(`正在领取… ${i + 1}–${Math.min(i + chunk.length, ids.length)} / ${ids.length}`);
-      await sacpPost(token, url, { dataType: 2, datasetIds: chunk });
-      done += chunk.length;
-    }
-    return done;
-  }
   async function openDoOpen() {
     const token = getToken();
     if (!token) { openMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
@@ -3321,18 +3315,14 @@
     const ob = $("openBtnOpen"), st = $("openBtnStop"), fch = $("openBtnFetch");
     if (ob) ob.disabled = true; if (st) st.disabled = false; if (fch) fch.disabled = true;
     try {
-      if ($("openClaimFirst").checked) await openClaimItems(token, items);
       const delay = Math.max(0, parseInt($("openDelay").value, 10) || 0);
-      const active = $("openActive").checked, newWin = $("openNewWin").checked;
-      let winId = null;
       for (let k = 0; k < items.length; k++) {
         if (OPEN_STOP) break;
         const x = items[k];
         const line = document.querySelector(`#openTbody tr[data-i="${picked[k].i}"] .open-res`);
         const url = linkOf(x);
         if (!url) { if (line) { line.textContent = "缺 datasetId"; line.style.color = "#d83931"; } continue; }
-        const res = await extSend("open-tab", { url, active, newWindow: newWin && winId == null, windowId: winId });
-        if (res && res.windowId != null) winId = res.windowId;
+        const res = await extSend("open-tab", { url });
         if (res && res.ok) { if (res.tabId) OPEN_TAB_IDS.push(res.tabId); if (line) { line.textContent = "已打开"; line.style.color = "#15803d"; } }
         else { if (line) { line.textContent = "失败"; line.style.color = "#d83931"; } }
         openBar(k + 1, items.length);
@@ -3371,10 +3361,14 @@
       catch (e) { openMsg("复制失败：" + (e && e.message ? e.message : e), "err"); }
     });
     const cl = $("openBtnClose"); if (cl) cl.addEventListener("click", async () => {
-      if (!OPEN_TAB_IDS.length) { openMsg("本页还没打开过标签页", "err"); return; }
-      const res = await extSend("close-tabs", { ids: OPEN_TAB_IDS });
-      if (res && res.ok) { openMsg(`已关闭 ${res.closed} 个标签页`, "ok"); OPEN_TAB_IDS = []; }
-      else openMsg("关闭失败：" + ((res && res.error) || "未知"), "err");
+      cl.disabled = true;
+      try {
+        const res = await extSend("close-tabs", { mode: "all" });
+        if (res && res.ok) {
+          OPEN_TAB_IDS = [];
+          openMsg(res.closed ? `已关闭 ${res.closed} 个质检标签页（保留平台主页）` : "当前没有可关闭的质检标签", res.closed ? "ok" : "err");
+        } else openMsg("关闭失败：" + ((res && res.error) || "未知"), "err");
+      } finally { cl.disabled = false; }
     });
     const ca = $("openCheckAll"); if (ca) ca.addEventListener("change", () => {
       const on = ca.checked;
