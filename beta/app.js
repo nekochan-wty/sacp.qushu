@@ -3371,10 +3371,14 @@
       catch (e) { openMsg("复制失败：" + (e && e.message ? e.message : e), "err"); }
     });
     const cl = $("openBtnClose"); if (cl) cl.addEventListener("click", async () => {
-      if (!OPEN_TAB_IDS.length) { openMsg("本页还没打开过标签页", "err"); return; }
-      const res = await extSend("close-tabs", { ids: OPEN_TAB_IDS });
-      if (res && res.ok) { openMsg(`已关闭 ${res.closed} 个标签页`, "ok"); OPEN_TAB_IDS = []; }
-      else openMsg("关闭失败：" + ((res && res.error) || "未知"), "err");
+      cl.disabled = true;
+      try {
+        const res = await extSend("close-tabs", { mode: "all" });
+        if (res && res.ok) {
+          OPEN_TAB_IDS = [];
+          openMsg(res.closed ? `已关闭 ${res.closed} 个质检标签页（保留平台主页）` : "当前没有可关闭的质检标签", res.closed ? "ok" : "err");
+        } else openMsg("关闭失败：" + ((res && res.error) || "未知"), "err");
+      } finally { cl.disabled = false; }
     });
     const ca = $("openCheckAll"); if (ca) ca.addEventListener("change", () => {
       const on = ca.checked;
