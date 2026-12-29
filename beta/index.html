@@ -7,12 +7,12 @@
 <style>
   body { max-width: 560px; margin: 0 auto; padding: 18px 20px 28px; font: 13px/1.5 "Microsoft YaHei", system-ui, sans-serif; color: #1f2329; background: linear-gradient(180deg, #f4f6fb 0%, #edf1f7 100%); }
   body > * { position: relative; z-index: 1; }
-  h1 { font-size: 15px; margin: 0; color: #fff; letter-spacing: .3px; }
+  h1 { font-size: 14px; margin: 0; color: #fff; letter-spacing: .3px; white-space: nowrap; }
   .hdr { position: relative; display: flex; align-items: flex-start; justify-content: space-between; margin: 0 0 10px; gap: 8px; background: linear-gradient(135deg, #16306b 0%, #2b5cb8 100%); color: #fff; border-radius: 14px; padding: 14px 14px 12px; box-shadow: 0 6px 18px rgba(22,48,107,.22); overflow: hidden; }
   .hdr-left { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
   #cloudNote { margin: 0; max-width: 100%; font-size: 11px; line-height: 1.45; color: rgba(219,234,254,.82); word-break: break-word; }
   .hdr-right { display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start; gap: 6px; flex-shrink: 0; }
-  #verTag { color: #dbeafe; }
+  #verTag { color: #dbeafe; font-size: 11px; white-space: nowrap; }
   /* 顶部紧凑账号胶囊：点击弹出 TOKEN 浮层，内部仍复用原 #acctBox */
   .acct-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 128px; padding: 3px 10px;
     border-radius: 999px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.14);
@@ -598,7 +598,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "356";
+    var v = "357";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
