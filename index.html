@@ -134,6 +134,14 @@
   #cols { display: flex; flex-wrap: wrap; gap: 2px 12px; }
   #preview { margin-top: 8px; padding: 6px 8px; background: rgba(255,255,255,.72); border: 1px solid #dbe3ef; border-radius: 8px; font-size: 12px; white-space: pre-line; }
   #preview b { font-size: 13px; }
+  /* ===== 取数主面板：日期/时段并排，拉取内容/任务类型并排 ===== */
+  #panelQuality .q-daterow { flex-wrap: nowrap; gap: 8px; }
+  #panelQuality .q-daterow input[type=date] { flex: 1 1 118px; min-width: 0; }
+  #panelQuality .q-daterow input[type=time] { flex: 0 0 76px; width: 76px; }
+  #panelQuality .q-typerow { display: flex; gap: 10px; margin-top: 4px; align-items: flex-start; }
+  #panelQuality .q-mode { flex: 1 1 auto; min-width: 0; }
+  #panelQuality .q-task { flex: 0 0 104px; }
+  #panelQuality .q-task label { margin: 0 0 3px; }
   #ledgerDate { width: 140px; }
   .pad { margin-top: 4px; }
   #claimMsg.err { color: #d83931; }
@@ -163,19 +171,20 @@
   .tab, .claim-type { animation: jellyPop .45s cubic-bezier(.34,1.56,.64,1); }
   .claim-type.active { transform: scale(1.02); }
   /* ===== 质检批开面板：控件 / 间距 / 表格统一收敛（仅作用域 #moreOpen，不改布局骨架） ===== */
-  #moreOpen .open-label { white-space: nowrap; font-size: 13px; color: #374151; }
+  #moreOpen .open-label { white-space: nowrap; font-size: 12px; color: #374151; margin: 2px 0; }
   #moreOpen select,
   #moreOpen input[type=text],
-  #moreOpen input[type=number] {
-    height: 30px; padding: 5px 9px; border: 1px solid #d6deea; border-radius: 8px;
-    font-size: 12.5px; background: #fff; box-sizing: border-box;
+  #moreOpen input[type=number],
+  #moreOpen input[type=date] {
+    height: 28px; padding: 3px 7px; border: 1px solid #d6deea; border-radius: 8px;
+    font-size: 12px; background: #fff; box-sizing: border-box;
   }
-  #moreOpen select { padding: 5px 7px; min-width: 96px; }
-  #moreOpen .open-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 6px; }
-  #moreOpen .open-opts { display: flex; flex: 1 1 auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
-  #moreOpen .open-preset { padding: 4px 10px; font-size: 12px; border: 1px solid #d6deea; border-radius: 8px; background: #f3f6fb; color: #1f2329; }
-  #moreOpen .open-preset:hover { background: #e8effa; }
-  #moreOpen .open-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+  #moreOpen select { padding: 3px 6px; min-width: 84px; }
+  #moreOpen .open-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 3px; }
+  #moreOpen .open-opts { display: flex; flex: 1 1 auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
+  #moreOpen .opts label { font-size: 12px; margin: 2px 0; }
+  #moreOpen .open-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 5px; }
+  #moreOpen .open-actions button { font-size: 12px; padding: 5px 10px; }
   #moreOpen .open-actions .open-aux { margin-left: 4px; }
   #openTable th { white-space: nowrap; }
   #openTable thead th { position: sticky; top: 0; z-index: 1; }
@@ -186,7 +195,7 @@
 <body>
   <div class="hdr">
     <div class="hdr-left">
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.1.0 正式版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.1.1 正式版</span></h1>
       <div id="cloudNote" class="hint"></div>
     </div>
     <div class="hdr-right">
@@ -234,28 +243,32 @@
 
   <section id="panelQuality" class="panel">
   <div class="sec">① 拉取条件</div>
-  <label for="pullDate">日期（选「完成」时按这天的完成时间 finishTime 筛；默认今天）</label>
-  <input id="pullDate" type="date">
-  <label>时间段（选填，只看几点到几点；完成按完成时间 finishTime，质检中按领取时间 claimTime；留空 = 不限）</label>
-  <div class="row" style="margin-top:0">
+  <label for="pullDate">日期（完成按 finishTime、默认今天）；时间段选填（完成按 finishTime、质检中按 claimTime，留空全天）</label>
+  <div class="row q-daterow" style="margin-top:0">
+    <input id="pullDate" type="date">
     <input id="timeFrom" type="time">
     <span class="hint">到</span>
     <input id="timeTo" type="time">
-    <span class="hint">留空 = 全天</span>
   </div>
-  <label>拉取内容（质检中、待复检可一起多选；「完成」和「全部状态」为单独模式，选中会自动取消其它项）</label>
-  <div class="opts" id="modeBox">
-    <label><input type="checkbox" name="mode" value="done" checked>完成（按所选日期 finishTime 筛，单独拉取）</label>
-    <label><input type="checkbox" name="mode" value="zj">质检中（全部，不过滤日期，按领取时间）</label>
-    <label><input type="checkbox" name="mode" value="fj">待复检（全部，不过滤日期，按领取时间）</label>
-    <label><input type="checkbox" name="mode" value="all">全部状态（不过滤，最慢，单独拉取）</label>
+  <div class="q-typerow">
+    <div class="q-mode">
+      <label>拉取内容（质检中/待复检可多选；完成、全部状态为单独模式，选中自动取消其它项）</label>
+      <div class="opts" id="modeBox">
+        <label><input type="checkbox" name="mode" value="done" checked>完成（按所选日期 finishTime 筛，单独拉取）</label>
+        <label><input type="checkbox" name="mode" value="zj">质检中（全部，不过滤日期，按领取时间）</label>
+        <label><input type="checkbox" name="mode" value="fj">待复检（全部，不过滤日期，按领取时间）</label>
+        <label><input type="checkbox" name="mode" value="all">全部状态（不过滤，最慢，单独拉取）</label>
+      </div>
+    </div>
+    <div class="q-task">
+      <label for="taskTypeFilter">任务类型</label>
+      <select id="taskTypeFilter" style="width:100%">
+        <option value="">全部类型</option>
+        <option value="driving">仅行车</option>
+        <option value="parking">仅泊车</option>
+      </select>
+    </div>
   </div>
-  <label for="taskTypeFilter">任务类型（按类型从服务端筛选后再拉取；默认全部，不影响数据领取）</label>
-  <select id="taskTypeFilter" style="width:210px">
-    <option value="">全部类型（不筛选）</option>
-    <option value="driving">仅行车</option>
-    <option value="parking">仅泊车</option>
-  </select>
   <label for="limitNum">数量上限（选填，只要前 N 条；留空 = 全部。例如拉了 400 条只要 100 条就填 100，凑够 100 条会停止翻页不浪费）</label>
   <input id="limitNum" type="number" min="1" placeholder="例如 100" style="width:110px">
   <div class="row">
@@ -521,9 +534,9 @@
     </div>
 
     <div class="open-row">
-      <input id="openKw" type="text" placeholder="名称包含关键字（可留空）" style="flex:1 1 100%;min-width:200px">
-      <label class="open-label">日期
-        <input id="openDate" type="date" style="width:132px">
+      <input id="openKw" type="text" placeholder="名称包含关键字（可留空）" style="flex:1 1 170px;min-width:160px">
+      <label class="open-label">完成日期
+        <input id="openDate" type="date" style="width:120px">
       </label>
       <label class="open-label">分类
         <select id="openType">
@@ -532,33 +545,12 @@
           <option value="parking">仅泊车 OCC</option>
         </select>
       </label>
-      <label class="open-label">选取
-        <select id="openStrategy">
-          <option value="head">最前开始</option>
-          <option value="center" selected>中间向两侧</option>
-          <option value="random">随机</option>
-        </select>
-      </label>
-      <label class="open-label">排序
-        <select id="openOrder">
-          <option value="api" selected>后台默认</option>
-          <option value="nameAsc">名称升序</option>
-          <option value="nameDesc">名称降序</option>
-        </select>
-      </label>
     </div>
 
     <div class="open-row">
       <label class="open-label">打开数量
         <input id="openCount" type="number" min="1" max="200" value="10" style="width:76px">
       </label>
-      <div class="opts open-opts" id="openPresets">
-        <button type="button" class="open-preset" data-n="1">1</button>
-        <button type="button" class="open-preset" data-n="5">5</button>
-        <button type="button" class="open-preset" data-n="10">10</button>
-        <button type="button" class="open-preset" data-n="20">20</button>
-        <button type="button" class="open-preset" data-n="50">50</button>
-      </div>
       <label class="open-label">标签间隔(ms)
         <input id="openDelay" type="number" min="0" step="50" value="400" style="width:80px">
       </label>
@@ -598,7 +590,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "349";
+    var v = "350";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
