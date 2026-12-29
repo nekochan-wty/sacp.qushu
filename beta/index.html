@@ -183,8 +183,6 @@
   #moreOpen .open-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 3px; }
   #moreOpen .open-opts { display: flex; flex: 1 1 auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
   #moreOpen .opts label { font-size: 12px; margin: 2px 0; }
-  #moreOpen .open-preset { padding: 3px 9px; font-size: 11.5px; border: 1px solid #d6deea; border-radius: 8px; background: #f3f6fb; color: #1f2329; }
-  #moreOpen .open-preset:hover { background: #e8effa; }
   #moreOpen .open-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 5px; }
   #moreOpen .open-actions button { font-size: 12px; padding: 5px 10px; }
   #moreOpen .open-actions .open-aux { margin-left: 4px; }
@@ -547,33 +545,12 @@
           <option value="parking">仅泊车 OCC</option>
         </select>
       </label>
-      <label class="open-label">选取
-        <select id="openStrategy">
-          <option value="head">最前开始</option>
-          <option value="center" selected>中间向两侧</option>
-          <option value="random">随机</option>
-        </select>
-      </label>
-      <label class="open-label">排序
-        <select id="openOrder">
-          <option value="api" selected>后台默认</option>
-          <option value="nameAsc">名称升序</option>
-          <option value="nameDesc">名称降序</option>
-        </select>
-      </label>
     </div>
 
     <div class="open-row">
       <label class="open-label">打开数量
         <input id="openCount" type="number" min="1" max="200" value="10" style="width:76px">
       </label>
-      <div class="opts open-opts" id="openPresets">
-        <button type="button" class="open-preset" data-n="1">1</button>
-        <button type="button" class="open-preset" data-n="5">5</button>
-        <button type="button" class="open-preset" data-n="10">10</button>
-        <button type="button" class="open-preset" data-n="20">20</button>
-        <button type="button" class="open-preset" data-n="50">50</button>
-      </div>
       <label class="open-label">标签间隔(ms)
         <input id="openDelay" type="number" min="0" step="50" value="400" style="width:80px">
       </label>
@@ -613,7 +590,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "362";
+    var v = "363";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
