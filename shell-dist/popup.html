@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SACP 质检取数</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #fff; }
+  iframe { width: 380px; height: 560px; border: 0; display: block; }
+</style>
+</head>
+<body>
+  <!-- 点扩展图标弹出的就是这个弹窗；popup.js 会先按登录账号解析通道：
+       授权账号加载 /beta/ 先行版，其余加载根目录正式版。界面/逻辑仍在云端，改网页不用重载扩展。 -->
+  <iframe id="cloudFrame" allow="clipboard-read; clipboard-write"></iframe>
+  <script src="popup.js"></script>
+</body>
+</html>
