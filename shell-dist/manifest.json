@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "SACP 质检取数",
+  "version": "2.6.3",
+  "description": "打开云端取数页面（GitHub Pages），按登录账号自动进入正式/先行通道，支持后台挂机领取、水位守护自动补领、质检批开与完成通知",
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "action": {
+    "default_title": "SACP 质检取数",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon16.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": ["storage", "scripting", "tabs", "cookies", "notifications"],
+  "host_permissions": [
+    "https://sacp.seres.cn/*",
+    "https://*.github.io/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://*.github.io/sacp.qushu/*"],
+      "js": ["bridge.js"],
+      "all_frames": true,
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://sacp.seres.cn/*"],
+      "js": ["unlock-unload.js"],
+      "all_frames": true,
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ]
+}
