@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.1.1-beta.3先行版";
+  const VERSION = "3.1.1-beta.4先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -138,6 +138,7 @@
   }
 
   async function callApi(p) {
+    if (CFG.masterOff) throw new Error("功能已停用");
     if (BETA.enabled) {
       const allowed = await betaEnsure();
       if (!allowed) throw new Error("先行版未授权：当前 SACP 账号不在白名单");
@@ -183,7 +184,10 @@
     channel: "",             // "beta" = 先行通道
     betaGate: false,         // 是否启用按 SACP 工号/姓名的前端白名单
     betaAllowEmployeeNos: [],
-    betaAllowNames: []
+    betaAllowNames: [],
+    // 全局熔断总闸：masterOff=true 时全部功能停用，只留提示，不发业务请求、不起自动流程
+    masterOff: false,
+    masterMsg: ""
   };
   let CFG = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
 
@@ -2755,6 +2759,8 @@
       merged.betaGate = j.betaGate === true;
       merged.betaAllowEmployeeNos = Array.isArray(j.betaAllowEmployeeNos) ? j.betaAllowEmployeeNos.map(String) : [];
       merged.betaAllowNames = Array.isArray(j.betaAllowNames) ? j.betaAllowNames.map(String) : [];
+      merged.masterOff = j.masterOff === true;
+      merged.masterMsg = typeof j.masterMsg === "string" ? j.masterMsg : "";
       merged.latestVersion = typeof j.latestVersion === "string" ? j.latestVersion : "";
       merged.notice = typeof j.notice === "string" ? j.notice : "";
       if (Array.isArray(j.changelog)) {
@@ -2805,6 +2811,29 @@
       el.style.color = src === "cloud" ? "#86efac" : (src === "off" ? "rgba(219,234,254,.78)" : "#fcd34d");
     }
     // 公告弹窗在启动段按已读标记自动弹一次；右上角「更新日志」按钮可随时手动查看全文
+  }
+
+  // 全局熔断：总闸开启后禁用全部交互控件、挂停用提示，不发业务请求、不起自动流程
+  function applyMasterKill() {
+    const msg = CFG.masterMsg || "功能已停用，暂不可用";
+    let bar = $("masterKillBar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "masterKillBar";
+      bar.style.cssText = "margin:6px 0;padding:12px;border-radius:10px;background:#7f1d1d;color:#fecaca;font-size:13px;font-weight:600;text-align:center;line-height:1.5;";
+      const tabs = document.querySelector(".tabs");
+      if (tabs && tabs.parentNode) tabs.parentNode.insertBefore(bar, tabs);
+      else document.body.insertBefore(bar, document.body.firstChild);
+    }
+    bar.textContent = msg;
+    document.querySelectorAll("button, select, input, textarea").forEach(el => {
+      el.disabled = true;
+      el.style.pointerEvents = "none";
+    });
+    document.querySelectorAll("a").forEach(el => {
+      el.style.pointerEvents = "none";
+      el.removeAttribute("href");
+    });
   }
 
   const ACK_KEY = "sacp_notice_ack";
@@ -3409,6 +3438,11 @@
   (async () => {
     const cfgSrc = await loadConfig();
     applyConfigUI(cfgSrc);
+    // 全局熔断总闸：开启后直接停用全部功能，只留提示，不起自动流程、不发业务请求
+    if (CFG.masterOff) {
+      applyMasterKill();
+      return;
+    }
     // 先行版门禁：开启后先遮罩校验账号，token 由下方自动获取流程填充，门禁自行轮询等待
     if (CFG.betaGate) {
       BETA.enabled = true;
