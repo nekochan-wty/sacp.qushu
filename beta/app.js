@@ -2852,12 +2852,13 @@
   }
   // 「更多功能」二级视图：menu=入口按钮，probe=无效数据筛选，guard=自动水位，release=按名称释放
   function showMoreView(name) {
-    const menu = $("moreMenu"), probe = $("moreProbe"), guard = $("moreGuard"), release = $("moreRelease");
+    const menu = $("moreMenu"), probe = $("moreProbe"), guard = $("moreGuard"), release = $("moreRelease"), open = $("moreOpen");
     if (!menu) return;
     menu.hidden = name !== "menu";
     if (probe) probe.hidden = name !== "probe";
     if (guard) guard.hidden = name !== "guard";
     if (release) release.hidden = name !== "release";
+    if (open) open.hidden = name !== "open";
   }
   document.querySelectorAll("[data-more]").forEach(btn => {
     btn.addEventListener("click", () => showMoreView(btn.dataset.more));
@@ -3195,6 +3196,197 @@
       releaseSetMsg("释放范围已修改，请重新查询命中。", "");
     });
   });
+  // ---------- 更多功能：质检批开（批量打开质检页） ----------
+  let OPEN_ROWS = [], OPEN_TAB_IDS = [], OPEN_STOP = false, OPEN_RUNNING = false;
+  const OPEN_PAGE_SIZE = 200, OPEN_CLAIM_BATCH = 200, OPEN_MAX_PAGES = 60;
+  function openMsg(text, cls) { const el = $("openMsg"); if (!el) return; el.textContent = text || ""; el.className = "hint" + (cls ? " " + cls : ""); }
+  function openBar(done, total) { const b = $("openBar"); if (b) b.style.width = total ? Math.round(done / total * 100) + "%" : "0"; }
+  function openCheckedStatuses() {
+    const vals = [];
+    document.querySelectorAll('#openStBox input[name="openSt"]:checked').forEach(i => {
+      if (i.value === "done") vals.push(2, 3, 6); else vals.push(Number(i.value));
+    });
+    return Array.from(new Set(vals)).sort((a, b) => a - b);
+  }
+  function openTypeCode() {
+    const t = $("openType").value;
+    if (t === "driving") return QUALITY_TYPE_CODE.driving;
+    if (t === "parking") return QUALITY_TYPE_CODE.parking;
+    return null;
+  }
+  function openTypeMatch(x) {
+    const t = $("openType").value;
+    if (t === "all") return true;
+    return taskKindOf(x) === t;
+  }
+  async function openPullPage(token, statuses, pageNo) {
+    const emp = tokenEmployeeNo(token);
+    const j = await sacpPost(token, CFG.api || DEFAULT_CONFIG.api, Object.assign({}, BASE_BODY, {
+      qualityUser: emp || null,
+      qualityStatusList: statuses,
+      taskTypeCode: openTypeCode(),
+      pageNo, pageSize: OPEN_PAGE_SIZE
+    }));
+    return j.data || {};
+  }
+  async function openFetchCandidates() {
+    const token = getToken();
+    if (!token) throw new Error("请先粘贴或自动获取 TOKEN");
+    const statuses = openCheckedStatuses();
+    if (!statuses.length) throw new Error("请至少勾选一个质检状态");
+    openMsg("正在拉取本人任务列表…");
+    const all = [], seen = new Set();
+    let pages = 1;
+    for (let p = 1; p <= OPEN_MAX_PAGES; p++) {
+      const d = await openPullPage(token, statuses, p);
+      if (p === 1) {
+        const total = Number(d.total) || 0;
+        pages = d.pages ? Number(d.pages) : Math.max(1, Math.ceil(total / OPEN_PAGE_SIZE));
+        openMsg(`共 ${total} 条，正在拉取…`);
+      }
+      (d.list || []).forEach(x => {
+        const k = x.id != null ? x.id : x.datasetId;
+        if (k == null || seen.has(k)) return;
+        seen.add(k); all.push(x);
+      });
+      if ((d.list || []).length < OPEN_PAGE_SIZE || p >= pages) break;
+    }
+    return all;
+  }
+  function openApplyFilters(all) {
+    const kw = ($("openKw").value || "").trim().toLowerCase();
+    let list = all.filter(x => openTypeMatch(x) && (!kw || String(x.datasetName || "").toLowerCase().includes(kw)));
+    const ord = $("openOrder").value;
+    if (ord === "nameAsc") list.sort((a, b) => String(a.datasetName || "").localeCompare(String(b.datasetName || "")));
+    else if (ord === "nameDesc") list.sort((a, b) => String(b.datasetName || "").localeCompare(String(a.datasetName || "")));
+    return list;
+  }
+  function openCenterOrder(total, idx) { const c = Math.max(0, Math.floor((total - 1) / 2)); const dist = Math.abs(idx - c); return dist * 2 + (idx > c ? 1 : 0); }
+  function openPick(list, n) {
+    if (list.length <= n) return list.slice();
+    const st = $("openStrategy").value;
+    if (st === "head") return list.slice(0, n);
+    if (st === "random") {
+      const idx = list.map((_, i) => i);
+      for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
+      return idx.slice(0, n).sort((a, b) => a - b).map(i => list[i]);
+    }
+    const total = list.length;
+    return list.map((x, i) => ({ x, i, d: openCenterOrder(total, i) })).sort((a, b) => a.d - b.d).slice(0, n).sort((a, b) => a.i - b.i).map(o => o.x);
+  }
+  function openRender() {
+    const tb = $("openTbody"); if (!tb) return;
+    tb.innerHTML = OPEN_ROWS.map((r, i) => `
+      <tr data-i="${i}">
+        <td><input type="checkbox" class="open-pick" checked></td>
+        <td>${i + 1}</td>
+        <td class="nm" title="${esc(r.datasetName)}">${esc(r.datasetName)}</td>
+        <td>${esc(r.taskTypeName || "")}</td>
+        <td>${esc(r.version || "")}</td>
+        <td>${esc(statusTextOf(r))}</td>
+        <td class="open-res" style="color:#8a8f99">—</td>
+      </tr>`).join("");
+    tb.querySelectorAll("input.open-pick").forEach(cb => cb.addEventListener("change", openSyncSum));
+    openSyncSum();
+  }
+  function openSyncSum() {
+    const picked = document.querySelectorAll('#openTbody input.open-pick:checked').length;
+    const sum = $("openSum");
+    if (sum) sum.innerHTML = OPEN_ROWS.length
+      ? `候选 <b>${OPEN_ROWS.length}</b> 条，已勾选 <b>${picked}</b> 条（只会打开勾选的）`
+      : "还没有数据，先点「拉取预览」";
+    const ob = $("openBtnOpen"); if (ob) ob.disabled = OPEN_RUNNING || picked === 0;
+  }
+  async function openClaimItems(token, items) {
+    const ids = items.map(x => x.id != null ? x.id : x.datasetId).filter(v => v != null);
+    if (!ids.length) return 0;
+    const url = CFG.claimApi || DEFAULT_CONFIG.claimApi;
+    let done = 0;
+    for (let i = 0; i < ids.length; i += OPEN_CLAIM_BATCH) {
+      const chunk = ids.slice(i, i + OPEN_CLAIM_BATCH);
+      openMsg(`正在领取… ${i + 1}–${Math.min(i + chunk.length, ids.length)} / ${ids.length}`);
+      await sacpPost(token, url, { dataType: 2, datasetIds: chunk });
+      done += chunk.length;
+    }
+    return done;
+  }
+  async function openDoOpen() {
+    const token = getToken();
+    if (!token) { openMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
+    const picked = [];
+    document.querySelectorAll('#openTbody input.open-pick').forEach((cb, i) => { if (cb.checked) picked.push({ x: OPEN_ROWS[i], i }); });
+    if (!picked.length) { openMsg("没有勾选任何数据", "err"); return; }
+    const items = picked.map(o => o.x);
+    OPEN_STOP = false; OPEN_RUNNING = true;
+    const ob = $("openBtnOpen"), st = $("openBtnStop"), fch = $("openBtnFetch");
+    if (ob) ob.disabled = true; if (st) st.disabled = false; if (fch) fch.disabled = true;
+    try {
+      if ($("openClaimFirst").checked) await openClaimItems(token, items);
+      const delay = Math.max(0, parseInt($("openDelay").value, 10) || 0);
+      const active = $("openActive").checked, newWin = $("openNewWin").checked;
+      let winId = null;
+      for (let k = 0; k < items.length; k++) {
+        if (OPEN_STOP) break;
+        const x = items[k];
+        const line = document.querySelector(`#openTbody tr[data-i="${picked[k].i}"] .open-res`);
+        const url = linkOf(x);
+        if (!url) { if (line) { line.textContent = "缺 datasetId"; line.style.color = "#d83931"; } continue; }
+        const res = await extSend("open-tab", { url, active, newWindow: newWin && winId == null, windowId: winId });
+        if (res && res.windowId != null) winId = res.windowId;
+        if (res && res.ok) { if (res.tabId) OPEN_TAB_IDS.push(res.tabId); if (line) { line.textContent = "已打开"; line.style.color = "#15803d"; } }
+        else { if (line) { line.textContent = "失败"; line.style.color = "#d83931"; } }
+        openBar(k + 1, items.length);
+        openMsg(`已打开 ${k + 1} / ${items.length}` + (delay ? `，间隔 ${delay}ms` : ""));
+        if (k < items.length - 1) await sleep(delay);
+      }
+      openMsg(`完成：打开 ${OPEN_TAB_IDS.length} 个标签页` + (OPEN_STOP ? "（已手动停止）" : ""), "ok");
+    } catch (e) { openMsg("出错：" + (e && e.message ? e.message : e), "err"); }
+    finally {
+      OPEN_RUNNING = false; OPEN_STOP = false;
+      if (ob) ob.disabled = false; if (st) st.disabled = true; if (fch) fch.disabled = false;
+      openSyncSum();
+    }
+  }
+  (function bindOpenPanel() {
+    const fch = $("openBtnFetch");
+    if (fch) fch.addEventListener("click", async () => {
+      fch.disabled = true;
+      try {
+        const all = await openFetchCandidates();
+        const filtered = openApplyFilters(all);
+        const n = Math.max(1, parseInt($("openCount").value, 10) || 1);
+        OPEN_ROWS = openPick(filtered, n);
+        openRender();
+        openMsg(`拉到 ${all.length} 条，符合筛选 ${filtered.length} 条，按设置取前 ${OPEN_ROWS.length} 条（可自行勾选）`, "ok");
+        const ca = $("openCheckAll"); if (ca) ca.checked = true;
+      } catch (e) { openMsg(e.message || String(e), "err"); }
+      finally { fch.disabled = false; }
+    });
+    const ob = $("openBtnOpen"); if (ob) ob.addEventListener("click", openDoOpen);
+    const st = $("openBtnStop"); if (st) st.addEventListener("click", () => { OPEN_STOP = true; openMsg("正在停止…"); });
+    const cp = $("openBtnCopy"); if (cp) cp.addEventListener("click", async () => {
+      const links = OPEN_ROWS.map(linkOf).filter(Boolean);
+      if (!links.length) { openMsg("没有可复制的链接", "err"); return; }
+      try { await copyText(links.join("\r\n")); openMsg(`已复制 ${links.length} 条链接，一行一个`, "ok"); }
+      catch (e) { openMsg("复制失败：" + (e && e.message ? e.message : e), "err"); }
+    });
+    const cl = $("openBtnClose"); if (cl) cl.addEventListener("click", async () => {
+      if (!OPEN_TAB_IDS.length) { openMsg("本页还没打开过标签页", "err"); return; }
+      const res = await extSend("close-tabs", { ids: OPEN_TAB_IDS });
+      if (res && res.ok) { openMsg(`已关闭 ${res.closed} 个标签页`, "ok"); OPEN_TAB_IDS = []; }
+      else openMsg("关闭失败：" + ((res && res.error) || "未知"), "err");
+    });
+    const ca = $("openCheckAll"); if (ca) ca.addEventListener("change", () => {
+      const on = ca.checked;
+      document.querySelectorAll('#openTbody input.open-pick').forEach(cb => cb.checked = on);
+      openSyncSum();
+    });
+    const presets = $("openPresets"); if (presets) presets.addEventListener("click", e => {
+      const b = e.target && e.target.closest ? e.target.closest("[data-n]") : null;
+      if (!b) return;
+      $("openCount").value = b.getAttribute("data-n");
+    });
+  })();
   // 数量 / 范围 / 方式 / 关键字一改，旧预选确认立即作废，避免按旧条件误释放
   const releaseCountPane = $("releasePaneCount");
   if (releaseCountPane) {
