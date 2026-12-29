@@ -3219,6 +3219,13 @@
     if (t === "all") return true;
     return taskKindOf(x) === t;
   }
+  // 日期筛选：留空不过滤；已完成(2/3/6)按 finishTime，其余按 claimTime 匹配选中日（本地日期）
+  function openOnDay(x, day) {
+    if (!day) return true;
+    const t = [2, 3, 6].includes(Number(x.qualityStatus)) ? x.finishTime : x.claimTime;
+    if (t == null || t === "") return false;
+    return fmtDay(new Date(Number(t))) === day;
+  }
   async function openPullPage(token, statuses, pageNo) {
     const emp = tokenEmployeeNo(token);
     const j = await sacpPost(token, CFG.api || DEFAULT_CONFIG.api, Object.assign({}, BASE_BODY, {
@@ -3255,7 +3262,8 @@
   }
   function openApplyFilters(all) {
     const kw = ($("openKw").value || "").trim().toLowerCase();
-    let list = all.filter(x => openTypeMatch(x) && (!kw || String(x.datasetName || "").toLowerCase().includes(kw)));
+    const day = ($("openDate").value || "").trim();
+    let list = all.filter(x => openTypeMatch(x) && openOnDay(x, day) && (!kw || String(x.datasetName || "").toLowerCase().includes(kw)));
     const ord = $("openOrder").value;
     if (ord === "nameAsc") list.sort((a, b) => String(a.datasetName || "").localeCompare(String(b.datasetName || "")));
     else if (ord === "nameDesc") list.sort((a, b) => String(b.datasetName || "").localeCompare(String(a.datasetName || "")));
@@ -3282,7 +3290,6 @@
         <td>${i + 1}</td>
         <td class="nm" title="${esc(r.datasetName)}">${esc(r.datasetName)}</td>
         <td>${esc(r.taskTypeName || "")}</td>
-        <td>${esc(r.version || "")}</td>
         <td>${esc(statusTextOf(r))}</td>
         <td class="open-res" style="color:#8a8f99">—</td>
       </tr>`).join("");
