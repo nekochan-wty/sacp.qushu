@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.1.1-beta.2先行版";
+  const VERSION = "3.1.1-beta.3先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -3214,17 +3214,16 @@
     if (t === "parking") return QUALITY_TYPE_CODE.parking;
     return null;
   }
-  const OPEN_DONE_STS = [2, 3, 6];
   function openTypeMatch(x) {
     const t = $("openType").value;
     if (t === "all") return true;
     return taskKindOf(x) === t;
   }
-  // 日期筛选：留空不过滤；已完成(2/3/6)按 finishTime，其余按 claimTime 匹配选中日（本地兜底，状态/类型走服务端）
+  // 完成日期筛选：留空不过滤；按完成时间 finishTime 匹配选中日；进行中无完成时间则放行（本地兜底，状态/类型走服务端）
   function openOnDay(x, day) {
     if (!day) return true;
-    const t = OPEN_DONE_STS.includes(Number(x.qualityStatus)) ? x.finishTime : x.claimTime;
-    if (t == null || t === "") return false;
+    const t = x.finishTime;
+    if (t == null || t === "") return true;
     return fmtDay(new Date(Number(t))) === day;
   }
   // 单条是否符合本地筛选（类型/日期/关键字）；状态、类型已随请求下推服务端
@@ -3422,6 +3421,7 @@
     const td = fmtDay(new Date());
     $("pullDate").value = td;
     $("ledgerDate").value = td;
+    $("openDate").value = td;
     // 挂机勾选 / 状态镜像 / 后台标签引导先就绪，不被 TOKEN 获取阻塞
     bgInit().catch(() => {});
     let savedTok = "";
