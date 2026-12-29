@@ -3214,36 +3214,44 @@
     if (t === "parking") return QUALITY_TYPE_CODE.parking;
     return null;
   }
+  const OPEN_DONE_STS = [2, 3, 6];
   function openTypeMatch(x) {
     const t = $("openType").value;
     if (t === "all") return true;
     return taskKindOf(x) === t;
   }
-  // 日期筛选：留空不过滤；已完成(2/3/6)按 finishTime，其余按 claimTime 匹配选中日（本地日期）
+  // 日期筛选：留空不过滤；已完成(2/3/6)按 finishTime，其余按 claimTime 匹配选中日（本地兜底，状态/类型走服务端）
   function openOnDay(x, day) {
     if (!day) return true;
-    const t = [2, 3, 6].includes(Number(x.qualityStatus)) ? x.finishTime : x.claimTime;
+    const t = OPEN_DONE_STS.includes(Number(x.qualityStatus)) ? x.finishTime : x.claimTime;
     if (t == null || t === "") return false;
     return fmtDay(new Date(Number(t))) === day;
   }
+  // 单条是否符合本地筛选（类型/日期/关键字）；状态、类型已随请求下推服务端
+  function openMatchOne(x) {
+    const kw = ($("openKw").value || "").trim().toLowerCase();
+    const day = ($("openDate").value || "").trim();
+    return openTypeMatch(x) && openOnDay(x, day) && (!kw || String(x.datasetName || "").toLowerCase().includes(kw));
+  }
   async function openPullPage(token, statuses, pageNo) {
     const emp = tokenEmployeeNo(token);
-    const j = await sacpPost(token, CFG.api || DEFAULT_CONFIG.api, Object.assign({}, BASE_BODY, {
+    const body = Object.assign({}, BASE_BODY, {
       qualityUser: emp || null,
       qualityStatusList: statuses,
       taskTypeCode: openTypeCode(),
       pageNo, pageSize: OPEN_PAGE_SIZE
-    }));
+    });
+    const j = await sacpPost(token, CFG.api || DEFAULT_CONFIG.api, body);
     return j.data || {};
   }
-  async function openFetchCandidates() {
+  async function openFetchCandidates(maxCount) {
     const token = getToken();
     if (!token) throw new Error("请先粘贴或自动获取 TOKEN");
     const statuses = openCheckedStatuses();
     if (!statuses.length) throw new Error("请至少勾选一个质检状态");
     openMsg("正在拉取本人任务列表…");
     const all = [], seen = new Set();
-    let pages = 1;
+    let matched = 0, pages = 1;
     for (let p = 1; p <= OPEN_MAX_PAGES; p++) {
       const d = await openPullPage(token, statuses, p);
       if (p === 1) {
@@ -3251,19 +3259,21 @@
         pages = d.pages ? Number(d.pages) : Math.max(1, Math.ceil(total / OPEN_PAGE_SIZE));
         openMsg(`共 ${total} 条，正在拉取…`);
       }
+      let pageMatched = 0;
       (d.list || []).forEach(x => {
         const k = x.id != null ? x.id : x.datasetId;
         if (k == null || seen.has(k)) return;
         seen.add(k); all.push(x);
+        if (openMatchOne(x)) pageMatched++;
       });
-      if ((d.list || []).length < OPEN_PAGE_SIZE || p >= pages) break;
+      matched += pageMatched;
+      // 凑够要打开的数量就停止翻页，不全量拉回；状态/类型已下推服务端
+      if ((d.list || []).length < OPEN_PAGE_SIZE || p >= pages || (maxCount > 0 && matched >= maxCount)) break;
     }
     return all;
   }
   function openApplyFilters(all) {
-    const kw = ($("openKw").value || "").trim().toLowerCase();
-    const day = ($("openDate").value || "").trim();
-    return all.filter(x => openTypeMatch(x) && openOnDay(x, day) && (!kw || String(x.datasetName || "").toLowerCase().includes(kw)));
+    return all.filter(openMatchOne);
   }
   function openPick(list, n) {
     return list.slice(0, n);
@@ -3328,9 +3338,9 @@
     if (fch) fch.addEventListener("click", async () => {
       fch.disabled = true;
       try {
-        const all = await openFetchCandidates();
-        const filtered = openApplyFilters(all);
         const n = Math.max(1, parseInt($("openCount").value, 10) || 1);
+        const all = await openFetchCandidates(n);
+        const filtered = openApplyFilters(all);
         OPEN_ROWS = openPick(filtered, n);
         openRender();
         openMsg(`拉到 ${all.length} 条，符合筛选 ${filtered.length} 条，按设置取前 ${OPEN_ROWS.length} 条（可自行勾选）`, "ok");
