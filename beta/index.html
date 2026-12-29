@@ -522,6 +522,9 @@
 
     <div class="open-row">
       <input id="openKw" type="text" placeholder="名称包含关键字（可留空）" style="flex:1 1 100%;min-width:200px">
+      <label class="open-label">日期
+        <input id="openDate" type="date" style="width:132px">
+      </label>
       <label class="open-label">分类
         <select id="openType">
           <option value="all">全部</option>
@@ -581,7 +584,6 @@
             <th style="width:34px">#</th>
             <th>数据集名称</th>
             <th style="width:110px">任务类型</th>
-            <th style="width:66px">版本</th>
             <th style="width:76px">状态</th>
             <th style="width:84px">结果</th>
           </tr>
@@ -596,7 +598,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "355";
+    var v = "356";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
