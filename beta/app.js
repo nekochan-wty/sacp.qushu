@@ -3263,24 +3263,10 @@
   function openApplyFilters(all) {
     const kw = ($("openKw").value || "").trim().toLowerCase();
     const day = ($("openDate").value || "").trim();
-    let list = all.filter(x => openTypeMatch(x) && openOnDay(x, day) && (!kw || String(x.datasetName || "").toLowerCase().includes(kw)));
-    const ord = $("openOrder").value;
-    if (ord === "nameAsc") list.sort((a, b) => String(a.datasetName || "").localeCompare(String(b.datasetName || "")));
-    else if (ord === "nameDesc") list.sort((a, b) => String(b.datasetName || "").localeCompare(String(a.datasetName || "")));
-    return list;
+    return all.filter(x => openTypeMatch(x) && openOnDay(x, day) && (!kw || String(x.datasetName || "").toLowerCase().includes(kw)));
   }
-  function openCenterOrder(total, idx) { const c = Math.max(0, Math.floor((total - 1) / 2)); const dist = Math.abs(idx - c); return dist * 2 + (idx > c ? 1 : 0); }
   function openPick(list, n) {
-    if (list.length <= n) return list.slice();
-    const st = $("openStrategy").value;
-    if (st === "head") return list.slice(0, n);
-    if (st === "random") {
-      const idx = list.map((_, i) => i);
-      for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
-      return idx.slice(0, n).sort((a, b) => a - b).map(i => list[i]);
-    }
-    const total = list.length;
-    return list.map((x, i) => ({ x, i, d: openCenterOrder(total, i) })).sort((a, b) => a.d - b.d).slice(0, n).sort((a, b) => a.i - b.i).map(o => o.x);
+    return list.slice(0, n);
   }
   function openRender() {
     const tb = $("openTbody"); if (!tb) return;
@@ -3370,15 +3356,22 @@
         } else openMsg("关闭失败：" + ((res && res.error) || "未知"), "err");
       } finally { cl.disabled = false; }
     });
+    const stBox = $("openStBox");
+    if (stBox) stBox.addEventListener("change", (e) => {
+      const t = e.target;
+      if (t && t.name === "openSt" && t.checked) {
+        Array.from(stBox.querySelectorAll('input[name="openSt"]')).forEach(i => {
+          if (i === t) return;
+          // 已完成与其余状态互斥；待质检(0)与质检中(1)互斥
+          if (t.value === "done" || i.value === "done") { i.checked = false; return; }
+          if ((t.value === "0" && i.value === "1") || (t.value === "1" && i.value === "0")) i.checked = false;
+        });
+      }
+    });
     const ca = $("openCheckAll"); if (ca) ca.addEventListener("change", () => {
       const on = ca.checked;
       document.querySelectorAll('#openTbody input.open-pick').forEach(cb => cb.checked = on);
       openSyncSum();
-    });
-    const presets = $("openPresets"); if (presets) presets.addEventListener("click", e => {
-      const b = e.target && e.target.closest ? e.target.closest("[data-n]") : null;
-      if (!b) return;
-      $("openCount").value = b.getAttribute("data-n");
     });
   })();
   // 数量 / 范围 / 方式 / 关键字一改，旧预选确认立即作废，避免按旧条件误释放
