@@ -171,11 +171,11 @@
     font-size: 12.5px; background: #fff; box-sizing: border-box;
   }
   #moreOpen select { padding: 5px 7px; min-width: 96px; }
-  #moreOpen .open-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 6px; }
-  #moreOpen .open-opts { display: flex; flex: 1 1 auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+  #moreOpen .open-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; margin-top: 4px; }
+  #moreOpen .open-opts { display: flex; flex: 1 1 auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
   #moreOpen .open-preset { padding: 4px 10px; font-size: 12px; border: 1px solid #d6deea; border-radius: 8px; background: #f3f6fb; color: #1f2329; }
   #moreOpen .open-preset:hover { background: #e8effa; }
-  #moreOpen .open-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+  #moreOpen .open-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
   #moreOpen .open-actions .open-aux { margin-left: 4px; }
   #openTable th { white-space: nowrap; }
   #openTable thead th { position: sticky; top: 0; z-index: 1; }
@@ -186,7 +186,7 @@
 <body>
   <div class="hdr">
     <div class="hdr-left">
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.0.20-beta.1 先行版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.1.1-beta.1 先行版</span></h1>
       <div id="cloudNote" class="hint"></div>
     </div>
     <div class="hdr-right">
@@ -521,7 +521,7 @@
     </div>
 
     <div class="open-row">
-      <input id="openKw" type="text" placeholder="名称包含关键字（可留空）" style="flex:1 1 100%;min-width:200px">
+      <input id="openKw" type="text" placeholder="名称包含关键字（可留空）" style="flex:1 1 170px;min-width:160px">
       <label class="open-label">日期
         <input id="openDate" type="date" style="width:132px">
       </label>
@@ -598,7 +598,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "358";
+    var v = "359";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
