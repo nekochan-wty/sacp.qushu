@@ -195,7 +195,7 @@
 <body>
   <div class="hdr">
     <div class="hdr-left">
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.1.1-beta.4 先行版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.1.1-beta.5 先行版</span></h1>
       <div id="cloudNote" class="hint"></div>
     </div>
     <div class="hdr-right">
@@ -333,6 +333,11 @@
     <label><input type="radio" name="claimScope" value="45">待复检（qualityStatus=4、5）</label>
     <label><input type="radio" name="claimScope" value="all" checked>全部（默认：待质检 + 待复检，0/4/5）</label>
   </div>
+  <label>运营标签（默认全部：不传标签参数，候选范围与现状一致）</label>
+  <div class="opts" id="claimOpTagBox">
+    <label><input type="radio" name="claimOpTag" value="all" checked>全部（默认）</label>
+    <label><input type="radio" name="claimOpTag" value="异形车">异形车</label>
+  </div>
   <label for="claimCount">本次领取条数（「直接领取」和自动「按条数领」共用这一个数量）：按当前库存实领，从库存中间向两侧选取、跨页自动凑够，底层每批最多 200 条提交；手动领取不再受目标水位拦截，仅当你手动填写了正数硬上限时才按硬顶裁剪（默认 0 = 不限制）</label>
   <div class="row" style="margin-top:0">
     <div class="claim-presets" id="claimPresets">
@@ -466,6 +471,11 @@
       <label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="radio" name="releaseScope" value="doing" style="margin:0"> 仅质检中</label>
       <label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="radio" name="releaseScope" value="recheck" style="margin:0"> 仅待复检</label>
     </div>
+    <div class="row" style="margin-top:8px;gap:14px;flex-wrap:wrap;align-items:center">
+      <span style="font-size:13px;color:#374151">运营标签</span>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="radio" name="releaseOpTag" value="all" checked style="margin:0"> 全部（默认：不传标签参数）</label>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="radio" name="releaseOpTag" value="异形车" style="margin:0"> 异形车</label>
+    </div>
 
     <div id="releasePaneText">
       <textarea id="releaseNames" spellcheck="false" placeholder="例如：&#10;S00317_xxx_20261220&#10;S00320_xxx_20261221" style="width:100%;min-height:132px;margin-top:6px;padding:8px 10px;border:1px solid #d6deea;border-radius:10px;font:12px/1.6 ui-monospace,Menlo,Consolas,monospace;resize:vertical;box-sizing:border-box"></textarea>
@@ -590,7 +600,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "367";
+    var v = "368";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
