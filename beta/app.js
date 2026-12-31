@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.1.1-beta.5先行版";
+  const VERSION = "3.1.1-beta.6先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -3379,14 +3379,25 @@
     if (ob) ob.disabled = true; if (st) st.disabled = false; if (fch) fch.disabled = true;
     try {
       const delay = Math.max(0, parseInt($("openDelay").value, 10) || 0);
+      const newWindow = !!( $("openNewWindow") && $("openNewWindow").checked );
+      const active = !!( $("openActive") && $("openActive").checked );
+      let winId = null;
       for (let k = 0; k < items.length; k++) {
         if (OPEN_STOP) break;
         const x = items[k];
         const line = document.querySelector(`#openTbody tr[data-i="${picked[k].i}"] .open-res`);
         const url = linkOf(x);
         if (!url) { if (line) { line.textContent = "缺 datasetId"; line.style.color = "#d83931"; } continue; }
-        const res = await extSend("open-tab", { url });
-        if (res && res.ok) { if (res.tabId) OPEN_TAB_IDS.push(res.tabId); if (line) { line.textContent = "已打开"; line.style.color = "#15803d"; } }
+        const payload = { url, active };
+        if (newWindow) {
+          if (winId == null) payload.newWindow = true;
+          if (winId != null) payload.windowId = winId;
+        }
+        const res = await extSend("open-tab", payload);
+        if (res && res.ok) {
+          if (res.windowId) winId = res.windowId;
+          if (res.tabId) OPEN_TAB_IDS.push(res.tabId); if (line) { line.textContent = "已打开"; line.style.color = "#15803d"; }
+        }
         else { if (line) { line.textContent = "失败"; line.style.color = "#d83931"; } }
         openBar(k + 1, items.length);
         openMsg(`已打开 ${k + 1} / ${items.length}` + (delay ? `，间隔 ${delay}ms` : ""));
