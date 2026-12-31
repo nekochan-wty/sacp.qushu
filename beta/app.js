@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.1.1-beta.4先行版";
+  const VERSION = "3.1.1-beta.5先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -422,11 +422,13 @@
     el.className = cls || "";
   }
 
-  async function pullPage(token, p, statusList, taskTypeCode) {
+  async function pullPage(token, p, statusList, taskTypeCode, opTag) {
+    const body = { ...BASE_BODY, taskTypeCode: taskTypeCode || null, pageSize: CFG.pageSize || DEFAULT_CONFIG.pageSize, qualityStatusList: statusList, pageNo: p };
+    if (opTag && opTag !== "all") body.opScenes = [opTag];
     const res = await callApi({
       url: CFG.api || DEFAULT_CONFIG.api,
       token, method: "POST",
-      body: { ...BASE_BODY, taskTypeCode: taskTypeCode || null, pageSize: CFG.pageSize || DEFAULT_CONFIG.pageSize, qualityStatusList: statusList, pageNo: p }
+      body
     });
     if (res.status === 401) throw new Error("401：" + tokenAuthHint(token));
     if (res.status === 403) throw new Error("403 无权限（TOKEN 与当前账号不符或已失效）");
@@ -1262,7 +1264,7 @@
   }
   function setClaimControlsDisabled(disabled) {
     ["claimCount", "guardHigh", "guardBatch", "guardInterval", "guardCap", "claimAutoTarget"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
-    document.querySelectorAll("#claimTypeBox .claim-type, #claimScopeBox input[name='claimScope'], #claimPresets .claim-preset, input[name='claimAutoGoal']")
+    document.querySelectorAll("#claimTypeBox .claim-type, #claimScopeBox input[name='claimScope'], #claimOpTagBox input[name='claimOpTag'], #claimPresets .claim-preset, input[name='claimAutoGoal']")
       .forEach(el => { el.disabled = disabled; });
     // 运行结束恢复时，按当前口径重新禁用另一组输入
     if (!disabled && typeof syncAutoGoalUI === "function") syncAutoGoalUI();
@@ -1279,13 +1281,18 @@
     // 注意 normalizeClaimScope 对显式 "0" 仍返回 "0"，不会把用户手选的“仅待质检”并入复检。
     return normalizeClaimScope(r ? r.value : "all");
   }
+  // 运营标签：all=全部（不传 opScenes，行为等同现状）；否则传标签名称数组 opScenes。
+  function claimOpTagVal() {
+    const r = document.querySelector('#claimOpTagBox input[name="claimOpTag"]:checked');
+    return r && r.value ? r.value : "all";
+  }
   function claimListUrl() {
     const apis = CFG.claimListApis || DEFAULT_CONFIG.claimListApis;
     return apis.preprocess || DEFAULT_CONFIG.claimListApis.preprocess;
   }
-  function claimListBody(scope, typeKey, pageNo, pageSize) {
+  function claimListBody(scope, typeKey, pageNo, pageSize, opTag) {
     const info = CLAIM_TYPES[typeKey] || CLAIM_TYPES.driving;
-    return {
+    const body = {
       name: null,
       datasetTypeCode: info.code,
       statusList: [8],
@@ -1298,6 +1305,9 @@
       pageNo,
       pageSize
     };
+    // 运营标签：全部时不传 opScenes（服务端不过滤）；选中具体标签时按名称数组透传。
+    if (opTag && opTag !== "all") body.opScenes = [opTag];
+    return body;
   }
   function isItemOfType(x, typeKey) {
     if (typeKey === "all") return isItemOfType(x, "driving") || isItemOfType(x, "parking");
@@ -1309,18 +1319,18 @@
     const name = String(x.datasetTypeName || "");
     return /OCC/i.test(name) && name.includes(info.keyword);
   }
-  async function queryClaimTotal(token, typeKey, scope) {
+  async function queryClaimTotal(token, typeKey, scope, opTag) {
     if (typeKey === "all") {
       const [d, p] = await Promise.all([
-        queryClaimTotal(token, "driving", scope),
-        queryClaimTotal(token, "parking", scope)
+        queryClaimTotal(token, "driving", scope, opTag),
+        queryClaimTotal(token, "parking", scope, opTag)
       ]);
       // 总池查询本就拿到两个精确库存，顺手回填卡片，避免领取过程中行车 / 泊车卡仍为 --
       CLAIM_COUNTS.driving = d;
       CLAIM_COUNTS.parking = p;
       return d + p;
     }
-    const j = await sacpPost(token, claimListUrl(), claimListBody(scope, typeKey, 1, 1));
+    const j = await sacpPost(token, claimListUrl(), claimListBody(scope, typeKey, 1, 1, opTag));
     return Number((j.data || {}).total) || 0;
   }
   // 总池按行车 / 泊车实时库存比例分配本次条数；一池容量不足时把缺口让给另一池，保证不超库存且尽量凑满。
@@ -1352,23 +1362,23 @@
     return pages;
   }
   // 跨页从中间向两侧凑够 need 条（每页最多 500）；只收当前分类的数据，避免分类筛选失效时领错
-  async function fetchClaimItems(token, typeKey, scope, need, totalHint) {
+  async function fetchClaimItems(token, typeKey, scope, need, totalHint, opTag) {
     if (typeKey === "all") {
       // 总池：分别精确拉行车 / 泊车，按库存配额取中段候选，再合并 id；
       // 不再用 datasetTypeCode=null 的混合列表，避免把地图 / DLP / 相机等其他预刷类型纳入提交。
       let td = 0, tp = 0;
       try {
         [td, tp] = await Promise.all([
-          queryClaimTotal(token, "driving", scope),
-          queryClaimTotal(token, "parking", scope)
+          queryClaimTotal(token, "driving", scope, opTag),
+          queryClaimTotal(token, "parking", scope, opTag)
         ]);
       } catch (e) { td = 0; tp = 0; }
       const needAll = Math.max(1, Math.floor(Number(need) || 1));
       const q = allocClaimNeed(needAll, td, tp);
       const emptyPage = (t) => Promise.resolve({ items: [], total: t, range: { whole: true, center: 0, start: 0, end: 0 } });
       const [rd, rp] = await Promise.all([
-        q.d > 0 ? fetchClaimItems(token, "driving", scope, q.d, td) : emptyPage(td),
-        q.p > 0 ? fetchClaimItems(token, "parking", scope, q.p, tp) : emptyPage(tp)
+        q.d > 0 ? fetchClaimItems(token, "driving", scope, q.d, td, opTag) : emptyPage(td),
+        q.p > 0 ? fetchClaimItems(token, "parking", scope, q.p, tp, opTag) : emptyPage(tp)
       ]);
       const merged = new Map();
       rd.items.concat(rp.items).forEach(x => {
@@ -1395,7 +1405,7 @@
       : orderedCenterPages(centerPage, pageCount);
 
     for (const page of pages) {
-      const j = await sacpPost(token, claimListUrl(), claimListBody(scope, typeKey, page, pageSize));
+      const j = await sacpPost(token, claimListUrl(), claimListBody(scope, typeKey, page, pageSize, opTag));
       const d = j.data || {};
       if (!total) total = Number(d.total) || 0;
       pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -1502,6 +1512,7 @@
       return false;
     }
     const scope = claimScopeVal();
+    const opTag = claimOpTagVal();
     const btn = $("claimRefresh");
     CLAIM_COUNT_BUSY = true;
     if (!silent) {
@@ -1510,8 +1521,8 @@
     }
     try {
       const [d, p] = await Promise.all([
-        queryClaimTotal(token, "driving", scope),
-        queryClaimTotal(token, "parking", scope)
+        queryClaimTotal(token, "driving", scope, opTag),
+        queryClaimTotal(token, "parking", scope, opTag)
       ]);
       CLAIM_COUNTS = { driving: d, parking: p }; // 内部领取决策用实时值
       CLAIM_COUNT_AT = Date.now();
@@ -1637,12 +1648,12 @@
       const targetCount = Math.min(p.count, Number(p.available) || p.count);
       while (got < targetCount && guard < 20) {
         guard++;
-        let total = await queryClaimTotal(token, p.type, p.scope);
+        let total = await queryClaimTotal(token, p.type, p.scope, p.opTag);
         CLAIM_COUNTS[p.type] = total;
         renderClaimCounts();
         if (total <= 0) break;
         const needNow = targetCount - got;
-        const r = await fetchClaimItems(token, p.type, p.scope, Math.min(needNow, total), total);
+        const r = await fetchClaimItems(token, p.type, p.scope, Math.min(needNow, total), total, p.opTag);
         if (!r.items.length) break;
         if (passed === 0) {
           if (r.range && !r.range.whole) {
@@ -1657,7 +1668,7 @@
         const res = await submitClaim(token, r.items.map(x => x.id));
         passed += res.done;
         r.items.forEach(x => { if (x.name) names.push(x.name); });
-        try { after = await queryClaimTotal(token, p.type, p.scope); } catch (e) { after = null; }
+        try { after = await queryClaimTotal(token, p.type, p.scope, p.opTag); } catch (e) { after = null; }
         if (after != null) {
           CLAIM_COUNTS[p.type] = after;
           renderClaimCounts();
@@ -1690,7 +1701,7 @@
           await refreshClaimCounts(true);
         } else {
           const other = p.type === "driving" ? "parking" : "driving";
-          CLAIM_COUNTS[other] = await queryClaimTotal(token, other, p.scope);
+          CLAIM_COUNTS[other] = await queryClaimTotal(token, other, p.scope, p.opTag);
           renderClaimCounts();
         }
       } catch (e) {}
@@ -1760,7 +1771,7 @@
     return {
       token,
       cfg: {
-        type: CLAIM_TYPE, scope: claimScopeVal(),
+        type: CLAIM_TYPE, scope: claimScopeVal(), opTag: claimOpTagVal(),
         high: lim.high, cap: lim.cap,
         goal, amount: goal === "amount" ? amount : 0,
         count: 200, target: goal === "amount" ? amount : lim.high
@@ -1798,7 +1809,7 @@
       return;
     }
     const token = form.token;
-    const { type, scope, high, cap, goal, amount } = form.cfg;
+    const { type, scope, high, cap, goal, amount, opTag } = form.cfg;
     const batch = Number(form.cfg.count) || 200;
     const info = CLAIM_TYPES[type];
     CLAIM_AUTO_RUNNING = true;
@@ -1945,7 +1956,7 @@
           ? `累计 ${accumulated}/${totalWanted}`
           : `合计约 ${est}/${high}，累计 ${accumulated}`;
 
-        const total = await queryClaimTotal(token, type, scope);
+        const total = await queryClaimTotal(token, type, scope, opTag);
         CLAIM_COUNTS[type] = total;
         renderClaimCounts();
         $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
@@ -1959,7 +1970,7 @@
         }
 
         const effective = Math.min(want, total);
-        const r = await fetchClaimItems(token, type, scope, effective, total);
+        const r = await fetchClaimItems(token, type, scope, effective, total, opTag);
         if (!r.items.length) {
           stale++;
           if (!waiting) { waiting = true; waitSince = Date.now(); }
@@ -1977,7 +1988,7 @@
         // 表现为提示只领了一批、实际到账数千，且界面一直停在“库存未扣除”的等待态。
         const delta = Math.max(0, Number(res.done) || 0);
         let after = null;
-        try { after = await queryClaimTotal(token, type, scope); } catch (e) {}
+        try { after = await queryClaimTotal(token, type, scope, opTag); } catch (e) {}
         if (after != null) {
           CLAIM_COUNTS[type] = after; renderClaimCounts();
         }
@@ -2072,7 +2083,7 @@
     if (!(intervalSec >= 10)) return { error: "检查间隔至少 10 秒" };
     if (high <= batch) return { error: "目标水位需大于每批数量（触发线 = 目标水位 − 每批数量）" };
     if (cap > 0 && cap < high) return { error: "硬上限不能低于目标水位（否则永远补不到目标）；如不需要硬上限请填 0" };
-    return { token, cfg: { mode: "guard", high, batch, intervalSec, cap, type: CLAIM_TYPE, scope: claimScopeVal() } };
+    return { token, cfg: { mode: "guard", high, batch, intervalSec, cap, type: CLAIM_TYPE, scope: claimScopeVal(), opTag: claimOpTagVal() } };
   }
   // 本人某分类、指定质检状态集合的数量；taskTypeCode 必须传单值字符串（数组会 500）
   async function queryMyStatusTotal(token, typeKey, statusList) {
@@ -2154,13 +2165,13 @@
     };
   }
   // 单次补一批：中间扩散取数 + 提交（提交内每 200 一片）；公共池空/凑不到返回 reason
-  async function guardTopUp(token, typeKey, scope, want) {
-    const total = await queryClaimTotal(token, typeKey, scope);
+  async function guardTopUp(token, typeKey, scope, want, opTag) {
+    const total = await queryClaimTotal(token, typeKey, scope, opTag);
     CLAIM_COUNTS[typeKey] = total;
     renderClaimCounts();
     if (total <= 0) return { submitted: 0, poolTotal: 0, reason: "empty" };
     const need = Math.min(want, total);
-    const r = await fetchClaimItems(token, typeKey, scope, need, total);
+    const r = await fetchClaimItems(token, typeKey, scope, need, total, opTag);
     if (!r.items.length) return { submitted: 0, poolTotal: total, reason: "no-items" };
     const res = await submitClaim(token, r.items.map(x => x.id));
     return { submitted: res.done, poolTotal: total, names: r.items.map(x => x.name).filter(Boolean), rejected: res.rejected || [], msg: res.msg || "" };
@@ -2254,7 +2265,7 @@
           } else {
             guardSetMsg(`合计余量 ${totalMine}${inflight > 0 ? `（另有在途${inflight}）` : ""} ≤ 触发线 ${low}，按上方选中的${fillInfo.name}补领 ${want} 条${cap > 0 ? `（硬上限 ${cap}）` : ""}…`, "");
             try {
-              const up = await guardTopUp(token, fillType, cfg.scope, want);
+              const up = await guardTopUp(token, fillType, cfg.scope, want, cfg.opTag);
               if (up.submitted > 0) {
                 totalFilled += up.submitted;
                 inflight += up.submitted;
@@ -2341,7 +2352,7 @@
     if (!token) { claimSetMsg("请先粘贴或自动获取 TOKEN", "err"); return; }
     const n = parseInt($("claimCount").value, 10);
     if (!(n > 0)) { claimSetMsg("领取数量必须是正整数", "err"); return; }
-    const type = CLAIM_TYPE, info = CLAIM_TYPES[type], scope = claimScopeVal();
+    const type = CLAIM_TYPE, info = CLAIM_TYPES[type], scope = claimScopeVal(), opTag = claimOpTagVal();
     const cap = readManualCap(); // 手动与下方“补到账号质检总量/目标水位”完全无关，仅受显式正数硬上限约束
     resetClaimConfirm();
     $("claimBtn").disabled = true;
@@ -2365,7 +2376,7 @@
           return;
         }
       }
-      const total = await queryClaimTotal(token, type, scope);
+      const total = await queryClaimTotal(token, type, scope, opTag);
       CLAIM_COUNTS[type] = total;
       renderClaimCounts();
       $("claimPoolInfo").textContent = `${info.name}可用 ${total} 条`;
@@ -2373,7 +2384,7 @@
       const effectiveCount = Math.min(n, room, total);
       if (effectiveCount < 1) { claimSetMsg("当前可领取数量为 0（库存不足或触发硬上限），未提交。", "err"); return; }
       CLAIM_PENDING = {
-        type, scope, count: effectiveCount, requested: n, available: total,
+        type, scope, opTag, count: effectiveCount, requested: n, available: total,
         mineTotal, cap
       };
       await executeClaim(CLAIM_PENDING);
@@ -2461,7 +2472,7 @@
   $("claimAutoStop").addEventListener("click", requestClaimStop);
   $("claimGuardStop").addEventListener("click", requestClaimStop);
   let claimScopeChangeTimer = null;
-  $("claimScopeBox").addEventListener("change", () => {
+  const onClaimFilterChange = () => {
     resetClaimConfirm();
     CLAIM_COUNTS = { driving: null, parking: null };
     CLAIM_SHOWN = { driving: null, parking: null };
@@ -2470,7 +2481,7 @@
     renderClaimCounts();
     $("claimPoolInfo").textContent = "";
     claimSetMsg("");
-    // 切换范围后静默刷新库存，不必手点“刷新”或等 30 秒轮询；防抖避免快速连点时请求被 busy 锁跳过。
+    // 切换范围/标签后静默刷新库存，不必手点“刷新”或等 30 秒轮询；防抖避免快速连点时请求被 busy 锁跳过。
     // 运行中单选框被禁用不会由用户触发；挂机回填的程序化 change 同样只发只读 total 查询。
     try {
       clearTimeout(claimScopeChangeTimer);
@@ -2478,7 +2489,9 @@
         try { Promise.resolve(refreshClaimCounts(true)).catch(() => {}); } catch (e) {}
       }, 250);
     } catch (e) {}
-  });
+  };
+  $("claimScopeBox").addEventListener("change", onClaimFilterChange);
+  $("claimOpTagBox").addEventListener("change", onClaimFilterChange);
   $("claimCount").addEventListener("input", () => {
     // 用户手动输入有效条数即切到「按条数领」；程序化回填不触发 input，不会冲掉 target 模式
     const v = parseInt($("claimCount").value, 10);
@@ -2598,6 +2611,10 @@
         const sc = normalizeClaimScope(cfg.scope); // 兼容旧挂机任务配置里的 045
         const rb = document.querySelector(`#claimScopeBox input[name="claimScope"][value="${sc}"]`);
         if (rb) { rb.checked = true; rb.dispatchEvent(new Event("change")); }
+      }
+      if (cfg.opTag) {
+        const ob = document.querySelector(`#claimOpTagBox input[name="claimOpTag"][value="${cfg.opTag}"]`);
+        if (ob) { ob.checked = true; ob.dispatchEvent(new Event("change")); }
       }
       if (cfg.type) {
         const tb = document.querySelector(`#claimTypeBox .claim-type[data-type="${cfg.type}"]`);
@@ -2907,6 +2924,7 @@
   };
   let releasePendingNames = null;      // 预检通过、等待确认的名称快照；改动文本 / 范围即失效
   let releasePendingStatuses = null;   // 预检时快照的状态数组，最终释放沿用，避免预检后改范围
+  let releasePendingOpTag = null;        // 预检时快照的运营标签，最终释放沿用，避免预检后改标签
 
   function releaseApiUrl() {
     return String(CFG.api || DEFAULT_CONFIG.api).replace(/\/page(?:\?.*)?$/, "/release-by-query");
@@ -2919,8 +2937,12 @@
   function releaseScopeLabel(k) {
     return (RELEASE_SCOPES[k] || RELEASE_SCOPES.all).label;
   }
+  function releaseOpTagVal() {
+    const r = document.querySelector('#moreRelease input[name="releaseOpTag"]:checked');
+    return r && r.value ? r.value : "all";
+  }
   // 质检分页与释放共用筛选 DTO；释放请求不带 pageNo/pageSize（与平台抓包一致）
-  function releaseQueryDTO(names, statuses) {
+  function releaseQueryDTO(names, statuses, opTag) {
     const dto = {};
     Object.keys(BASE_BODY).forEach(k => {
       if (k !== "pageNo" && k !== "pageSize") dto[k] = BASE_BODY[k];
@@ -2929,6 +2951,7 @@
       ? statuses.slice()
       : RELEASE_SCOPES.all.statuses.slice();
     dto.datasetNameList = names;
+    if (opTag && opTag !== "all") dto.opScenes = [opTag];
     return dto;
   }
   // 一行一个完整名称，也兼容逗号 / 分号 / 顿号 / 空白分隔；去包裹引号、去重保序
@@ -2958,6 +2981,7 @@
   function releaseResetConfirm() {
     releasePendingNames = null;
     releasePendingStatuses = null;
+    releasePendingOpTag = null;
     const row = $("releaseConfirmRow");
     const pv = $("releasePreview");
     if (row) row.hidden = true;
@@ -2975,15 +2999,16 @@
     const scopeKey = opts.scope || releaseScopeVal();
     const scopeLabel = releaseScopeLabel(scopeKey);
     const statuses = (RELEASE_SCOPES[scopeKey] || RELEASE_SCOPES.all).statuses.slice();
+    const opTag = opts.opTag || releaseOpTagVal();
     releaseSetMsg(`正在查询${scopeLabel}命中数量…`);
     try {
-      const j = await sacpPost(token, CFG.api, Object.assign(releaseQueryDTO(names, statuses), { pageNo: 1, pageSize: 1 }));
+      const j = await sacpPost(token, CFG.api, Object.assign(releaseQueryDTO(names, statuses, opTag), { pageNo: 1, pageSize: 1 }));
       const total = Number((j.data || {}).total) || 0;
       let zero = [], failed = 0;
       if (!opts.skipZero && names.length <= RELEASE_NAME_CHECK_LIMIT) {
         const stats = await releaseMapLimit(names, 4, async (nm) => {
           try {
-            const rj = await sacpPost(token, CFG.api, Object.assign(releaseQueryDTO([nm], statuses), { pageNo: 1, pageSize: 1 }));
+            const rj = await sacpPost(token, CFG.api, Object.assign(releaseQueryDTO([nm], statuses, opTag), { pageNo: 1, pageSize: 1 }));
             return { name: nm, total: Number((rj.data || {}).total) || 0 };
           } catch (e) { return { name: nm, error: true }; }
         });
@@ -3010,6 +3035,7 @@
       if (total > 0) {
         releasePendingNames = names;
         releasePendingStatuses = statuses;
+        releasePendingOpTag = opTag;
         if (row) row.hidden = false;
         if (cb) { cb.disabled = false; cb.textContent = `确认释放 ${total} 条（${scopeLabel}）`; }
         releaseSetMsg(opts.confirmHint || `请核对名称、范围（${scopeLabel}）与命中数，确认后释放；释放不可撤销。`, "");
@@ -3039,13 +3065,13 @@
   function releaseTypeCode(v) {
     return v === "driving" ? "OCC_DRIVING_PRELABEL" : v === "parking" ? "OCC_PRELABEL" : null;
   }
-  async function fetchReleasePool(token, typeCode, statuses) {
+  async function fetchReleasePool(token, typeCode, statuses, opTag) {
     const pageSize = 200, maxPages = 20; // 安全上限约 4000 条；更多时提示加筛选，避免无限翻页
     const qs = (statuses && statuses.length) ? statuses : RELEASE_SCOPES.all.statuses;
     let total = 0;
     const items = [], seen = new Set();
     for (let pageNo = 1; pageNo <= maxPages; pageNo++) {
-      const d = await pullPage(token, pageNo, qs, typeCode);
+      const d = await pullPage(token, pageNo, qs, typeCode, opTag);
       if (pageNo === 1) total = Number(d.total) || 0;
       const list = d.list || [];
       if (!list.length) break;
@@ -3095,6 +3121,7 @@
     const scopeKey = releaseScopeVal();
     const scopeLabel = releaseScopeLabel(scopeKey);
     const statuses = (RELEASE_SCOPES[scopeKey] || RELEASE_SCOPES.all).statuses.slice();
+    const opTag = releaseOpTagVal();
     releaseResetConfirm();
     const oldResult = $("releaseResult");
     if (oldResult) { oldResult.hidden = true; oldResult.innerHTML = ""; }
@@ -3103,7 +3130,7 @@
     if (btn) { btn.disabled = true; btn.textContent = "拉取中…"; }
     releaseSetMsg(`正在拉取当前${scopeLabel}列表…`);
     try {
-      const { items, total, truncated } = await fetchReleasePool(token, releaseTypeCode(type), statuses);
+      const { items, total, truncated } = await fetchReleasePool(token, releaseTypeCode(type), statuses, opTag);
       if (info) info.textContent = `服务端${scopeLabel}约 ${total} 条${truncated ? "（达到拉取上限，请加类型 / 关键字缩小范围）" : ""}。`;
       if (!items.length) { releaseSetMsg(`当前所选范围内没有${scopeLabel}数据。`, "err"); return; }
       const { picked, matched } = pickReleaseItems(items, count, strategy, keyword);
@@ -3117,6 +3144,7 @@
       await releaseRunCheck(names, {
         skipZero: true,
         scope: scopeKey,
+        opTag,
         confirmHint: `请核对预选范围、释放范围（${scopeLabel}）与命中数；确认后这些名称下命中状态的任务会被释放，不可撤销。`,
         leadHtml: (hit) => `按数量选取（${typeText} · ${stratText} · ${scopeLabel}${keyword.trim() ? ` · 名称含“${esc(keyword.trim())}”` : ""}）：匹配 ${matched} 条，选中 ${picked.length} 条${picked.length < count ? `（不足 ${count}，按实际选取）` : ""}，去重名称 ${names.length} 个，服务端命中 <span style="color:#b91c1c">${hit}</span> 条。`
       });
@@ -3130,6 +3158,7 @@
     const token = getToken();
     const names = releasePendingNames;
     const statuses = releasePendingStatuses || RELEASE_SCOPES.all.statuses.slice();
+    const opTag = releasePendingOpTag || "all";
     const btn = $("releaseConfirmBtn");
     const row = $("releaseConfirmRow");
     const resultBox = $("releaseResult");
@@ -3142,7 +3171,7 @@
     try {
       for (let i = 0; i < names.length; i += RELEASE_NAME_BATCH) {
         const group = names.slice(i, i + RELEASE_NAME_BATCH);
-        const j = await sacpPost(token, releaseApiUrl(), releaseQueryDTO(group, statuses));
+        const j = await sacpPost(token, releaseApiUrl(), releaseQueryDTO(group, statuses, opTag));
         const n = Number((j && j.data) || 0) || 0;
         released += n;
         groups.push({ from: i + 1, to: i + group.length, n });
@@ -3223,6 +3252,16 @@
       const rb = $("releaseResult");
       if (rb) { rb.hidden = true; rb.innerHTML = ""; }
       releaseSetMsg("释放范围已修改，请重新查询命中。", "");
+    });
+  });
+  // 运营标签一改，旧预检 / 确认同样作废，必须按新标签重新查命中
+  document.querySelectorAll('#moreRelease input[name="releaseOpTag"]').forEach(radio => {
+    radio.addEventListener("change", () => {
+      if (!radio.checked) return;
+      releaseResetConfirm();
+      const rb = $("releaseResult");
+      if (rb) { rb.hidden = true; rb.innerHTML = ""; }
+      releaseSetMsg("运营标签已修改，请重新查询命中。", "");
     });
   });
   // ---------- 更多功能：质检批开（批量打开质检页） ----------
