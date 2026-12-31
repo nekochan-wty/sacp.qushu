@@ -5,7 +5,7 @@
  * 流程：① 选日期+拉取内容 → ② 状态细化 → ③ 选格式/列 → 确定下载
  */
 (() => {
-  const VERSION = "3.1.1-beta.6先行版";
+  const VERSION = "3.1.1-beta.7先行版";
   // ---------- 与扩展后台通信 ----------
   const BRIDGE_CH = "sacp-bridge";
   let __seq = 0;
@@ -422,9 +422,232 @@
     el.className = cls || "";
   }
 
+  // ========== 运营标签：可搜索多选下拉（领取 / 释放共用） ==========
+  // 已知预置标签：服务端按标签“名称字符串”精确匹配。平台运营标签字典较杂（异形/异型系列、安全岛等），
+  // 这里先放已确认的名称；其余靠手动输入与列表 opScenes 自动聚合补全，并持久化在本机。
+  const OP_TAG_PRESETS = ["异形车", "异型车", "异型车-评测", "高速晴天异形车-评测", "安全岛"];
+  const OP_TAG_EXTRA_KEY = "sacp_op_tag_extra_v1";
+  function loadOpTagExtra() {
+    try {
+      const a = JSON.parse(localStorage.getItem(OP_TAG_EXTRA_KEY) || "[]");
+      return Array.isArray(a) ? a.map(x => String(x == null ? "" : x).trim()).filter(Boolean) : [];
+    } catch (e) { return []; }
+  }
+  let OP_TAG_EXTRA = loadOpTagExtra();
+  function saveOpTagExtra() {
+    try { localStorage.setItem(OP_TAG_EXTRA_KEY, JSON.stringify(OP_TAG_EXTRA.slice(-300))); } catch (e) {}
+  }
+  // 归一化为去重标签名数组；兼容旧 "all" / 单字符串 / 逗号顿号分隔 / 数组。空数组 = 全部（不传 opScenes）。
+  function normalizeOpScenes(v) {
+    if (Array.isArray(v)) {
+      return [...new Set(v.map(x => String(x == null ? "" : x).trim()).filter(Boolean))];
+    }
+    if (v == null) return [];
+    const s = String(v).trim();
+    if (!s || s === "all") return [];
+    return [...new Set(s.split(/[,，;；、\n]+/).map(x => x.trim()).filter(Boolean))];
+  }
+  function allOpTagOptions() {
+    return [...new Set([...OP_TAG_PRESETS, ...OP_TAG_EXTRA])];
+  }
+  const opTagPickers = new Set();
+  // 从列表行 opScenes 自动聚合候选并持久化（预置不重复存，只增不删）。
+  function collectOpScenes(list) {
+    let changed = false;
+    (list || []).forEach(it => {
+      const arr = it && it.opScenes;
+      if (Array.isArray(arr)) arr.forEach(x => {
+        const s = String(x == null ? "" : x).trim();
+        if (s && !OP_TAG_PRESETS.includes(s) && !OP_TAG_EXTRA.includes(s)) {
+          OP_TAG_EXTRA.push(s); changed = true;
+        }
+      });
+    });
+    if (changed) {
+      saveOpTagExtra();
+      const opts = allOpTagOptions();
+      opTagPickers.forEach(p => { try { p.addOptions(opts); } catch (e) {} });
+    }
+  }
+  // 仿平台原生：搜索/选择输入框 + 候选勾选 + 清空/确定；选中以 chips 呈现，不选 = 全部。
+  function createOpTagPicker(mount, opts) {
+    opts = opts || {};
+    if (!mount) return null;
+    let selected = normalizeOpScenes(opts.values);
+    let draft = selected.slice();
+    let optionList = allOpTagOptions();
+    let disabled = false;
+    let open = false;
+    mount.classList.add("opick-mount");
+    mount.innerHTML =
+      '<div class="opick">' +
+        '<div class="opick-trigger" tabindex="0">' +
+          '<span class="opick-chips" style="display:contents"></span>' +
+          '<span class="ph">全部（不选 = 不限运营标签）</span>' +
+          '<span class="opick-caret">▾</span>' +
+        '</div>' +
+        '<div class="opick-menu">' +
+          '<input class="opick-search" type="text" placeholder="搜索标签，或输入完整标签名后回车添加" />' +
+          '<div class="opick-list"></div>' +
+          '<div class="opick-foot">' +
+            '<span class="cnt"></span>' +
+            '<span class="btns"><button type="button" class="clear">清空</button><button type="button" class="ok">确定</button></span>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    const root = mount.querySelector(".opick");
+    const trigger = root.querySelector(".opick-trigger");
+    const chipsBox = root.querySelector(".opick-chips");
+    const ph = root.querySelector(".ph");
+    const search = root.querySelector(".opick-search");
+    const listBox = root.querySelector(".opick-list");
+    const cnt = root.querySelector(".cnt");
+    const btnClear = root.querySelector(".clear");
+    const btnOk = root.querySelector(".ok");
+
+    function emit() {
+      try { mount.dispatchEvent(new Event("change", { bubbles: true })); } catch (e) {}
+      if (typeof opts.onChange === "function") { try { opts.onChange(selected.slice()); } catch (e) {} }
+    }
+    function renderChips() {
+      chipsBox.innerHTML = "";
+      ph.style.display = selected.length ? "none" : "";
+      selected.forEach(name => {
+        const c = document.createElement("span");
+        c.className = "opick-chip";
+        const t = document.createElement("span");
+        t.textContent = name;
+        const x = document.createElement("b");
+        x.textContent = "×";
+        x.title = "移除";
+        x.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (disabled) return;
+          selected = selected.filter(s => s !== name);
+          draft = draft.filter(s => s !== name);
+          renderChips(); renderList(search.value); emit();
+        });
+        c.appendChild(t); c.appendChild(x);
+        chipsBox.appendChild(c);
+      });
+    }
+    function addExtra(name) {
+      const s = String(name || "").trim();
+      if (!s) return;
+      if (!OP_TAG_PRESETS.includes(s) && !OP_TAG_EXTRA.includes(s)) {
+        OP_TAG_EXTRA.push(s); saveOpTagExtra(); optionList = allOpTagOptions();
+      }
+      if (!optionList.includes(s)) optionList.push(s);
+      if (!draft.includes(s)) draft.push(s);
+    }
+    function updateCnt() { cnt.textContent = draft.length ? "已选 " + draft.length + " 个" : "不选 = 全部"; }
+    function renderList(filter) {
+      const kw = String(filter || "").trim().toLowerCase();
+      const kwRaw = String(filter || "").trim();
+      const matched = optionList.filter(n => !kw || n.toLowerCase().includes(kw));
+      listBox.innerHTML = "";
+      const exact = !!kw && optionList.some(n => n.toLowerCase() === kw);
+      if (kwRaw && !exact) {
+        const add = document.createElement("div");
+        add.className = "opick-opt opick-add";
+        const pre = document.createElement("span"); pre.textContent = "＋ 添加 “";
+        const mid = document.createElement("span"); mid.textContent = kwRaw;
+        const suf = document.createElement("span"); suf.textContent = "”";
+        add.appendChild(pre); add.appendChild(mid); add.appendChild(suf);
+        add.addEventListener("mousedown", (e) => { e.preventDefault(); addExtra(kwRaw); search.value = ""; renderList(""); search.focus(); });
+        listBox.appendChild(add);
+      }
+      if (!matched.length && !(kwRaw && !exact)) {
+        const em = document.createElement("div");
+        em.className = "opick-empty";
+        em.textContent = kwRaw ? "无匹配标签，可回车直接添加该名称" : "暂无候选，可直接输入完整标签名";
+        listBox.appendChild(em);
+      }
+      matched.forEach(name => {
+        const lab = document.createElement("label");
+        lab.className = "opick-opt";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = draft.includes(name);
+        cb.addEventListener("change", () => {
+          if (cb.checked) { if (!draft.includes(name)) draft.push(name); }
+          else draft = draft.filter(s => s !== name);
+          updateCnt();
+        });
+        const tx = document.createElement("span");
+        tx.textContent = name;
+        lab.appendChild(cb); lab.appendChild(tx);
+        if (!OP_TAG_PRESETS.includes(name) && OP_TAG_EXTRA.includes(name)) {
+          const src = document.createElement("span");
+          src.className = "src"; src.textContent = "已记录";
+          lab.appendChild(src);
+        }
+        lab.addEventListener("mousedown", (e) => {
+          if (e.target.tagName !== "INPUT") { e.preventDefault(); cb.checked = !cb.checked; cb.dispatchEvent(new Event("change")); }
+        });
+        listBox.appendChild(lab);
+      });
+      updateCnt();
+    }
+    function openMenu() {
+      if (disabled) return;
+      open = true; root.classList.add("open");
+      draft = selected.slice();
+      search.value = ""; renderList("");
+      setTimeout(() => { try { search.focus(); } catch (e) {} }, 0);
+    }
+    function closeMenu(commit) {
+      if (!open) return;
+      if (commit) { selected = draft.slice(); renderChips(); emit(); }
+      else { draft = selected.slice(); }
+      open = false; root.classList.remove("open");
+    }
+    trigger.addEventListener("click", () => { if (open) closeMenu(true); else openMenu(); });
+    trigger.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (open) closeMenu(true); else openMenu(); }
+    });
+    search.addEventListener("input", () => renderList(search.value));
+    search.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const v = search.value.trim();
+        if (v) { addExtra(v); search.value = ""; renderList(""); }
+      } else if (e.key === "Escape") { closeMenu(false); }
+    });
+    btnOk.addEventListener("click", (e) => { e.stopPropagation(); closeMenu(true); });
+    btnClear.addEventListener("click", (e) => {
+      e.stopPropagation();
+      draft = []; selected = [];
+      renderChips(); renderList(""); emit(); closeMenu(false);
+    });
+    document.addEventListener("pointerdown", (e) => { if (open && !root.contains(e.target)) closeMenu(true); });
+    renderChips(); renderList("");
+    const api = {
+      getValues: () => selected.slice(),
+      setValues(v) { selected = normalizeOpScenes(v); draft = selected.slice(); renderChips(); if (open) renderList(search.value); },
+      addOptions(o) {
+        optionList = normalizeOpScenes([...optionList, ...(Array.isArray(o) ? o : [o])]);
+        if (open) renderList(search.value);
+      },
+      setDisabled(d) { disabled = !!d; root.classList.toggle("is-disabled", disabled); if (disabled) closeMenu(false); }
+    };
+    opTagPickers.add(api);
+    return api;
+  }
+  let claimOpPicker = null, releaseOpPicker = null;
+  function initOpTagPickers() {
+    const c = document.getElementById("claimOpTagBox");
+    if (c && !claimOpPicker) claimOpPicker = createOpTagPicker(c, {});
+    const r = document.getElementById("releaseOpTagBox");
+    if (r && !releaseOpPicker) releaseOpPicker = createOpTagPicker(r, {});
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initOpTagPickers);
+  else initOpTagPickers();
+
   async function pullPage(token, p, statusList, taskTypeCode, opTag) {
     const body = { ...BASE_BODY, taskTypeCode: taskTypeCode || null, pageSize: CFG.pageSize || DEFAULT_CONFIG.pageSize, qualityStatusList: statusList, pageNo: p };
-    if (opTag && opTag !== "all") body.opScenes = [opTag];
+    const pullOpScenes = normalizeOpScenes(opTag);
+    if (pullOpScenes.length) body.opScenes = pullOpScenes;
     const res = await callApi({
       url: CFG.api || DEFAULT_CONFIG.api,
       token, method: "POST",
@@ -438,7 +661,9 @@
     if (j && j.code != null && Number(j.code) !== 0 && Number(j.code) !== 200) {
       throw new Error("接口返回异常: " + (j.msg || j.code));
     }
-    return j.data || {};
+    const pullData = j.data || {};
+    collectOpScenes(pullData.list);
+    return pullData;
   }
 
   // 通用 SACP POST（池子查询 / 领取共用）
@@ -1264,8 +1489,9 @@
   }
   function setClaimControlsDisabled(disabled) {
     ["claimCount", "guardHigh", "guardBatch", "guardInterval", "guardCap", "claimAutoTarget"].forEach(id => { const el = $(id); if (el) el.disabled = disabled; });
-    document.querySelectorAll("#claimTypeBox .claim-type, #claimScopeBox input[name='claimScope'], #claimOpTagBox input[name='claimOpTag'], #claimPresets .claim-preset, input[name='claimAutoGoal']")
+    document.querySelectorAll("#claimTypeBox .claim-type, #claimScopeBox input[name='claimScope'], #claimOpTagBox .opick-trigger, #claimPresets .claim-preset, input[name='claimAutoGoal']")
       .forEach(el => { el.disabled = disabled; });
+    if (claimOpPicker) claimOpPicker.setDisabled(disabled);
     // 运行结束恢复时，按当前口径重新禁用另一组输入
     if (!disabled && typeof syncAutoGoalUI === "function") syncAutoGoalUI();
   }
@@ -1281,10 +1507,10 @@
     // 注意 normalizeClaimScope 对显式 "0" 仍返回 "0"，不会把用户手选的“仅待质检”并入复检。
     return normalizeClaimScope(r ? r.value : "all");
   }
-  // 运营标签：all=全部（不传 opScenes，行为等同现状）；否则传标签名称数组 opScenes。
+  // 运营标签：返回选中标签名数组；空数组 = 全部（不传 opScenes）。兼容旧单选字符串 / 挂机配置。
   function claimOpTagVal() {
-    const r = document.querySelector('#claimOpTagBox input[name="claimOpTag"]:checked');
-    return r && r.value ? r.value : "all";
+    if (claimOpPicker) return claimOpPicker.getValues();
+    return normalizeOpScenes(null);
   }
   function claimListUrl() {
     const apis = CFG.claimListApis || DEFAULT_CONFIG.claimListApis;
@@ -1305,8 +1531,9 @@
       pageNo,
       pageSize
     };
-    // 运营标签：全部时不传 opScenes（服务端不过滤）；选中具体标签时按名称数组透传。
-    if (opTag && opTag !== "all") body.opScenes = [opTag];
+    // 运营标签：空选=全部（不传 opScenes，服务端不过滤）；多选时按名称数组透传（多值语义以后端为准）。
+    const claimOpScenes = normalizeOpScenes(opTag);
+    if (claimOpScenes.length) body.opScenes = claimOpScenes;
     return body;
   }
   function isItemOfType(x, typeKey) {
@@ -1410,6 +1637,7 @@
       if (!total) total = Number(d.total) || 0;
       pageCount = Math.max(1, Math.ceil(total / pageSize));
       const list = d.list || [];
+      collectOpScenes(list);
       if (!list.length) break;
       list.forEach((x, idx) => {
         const globalIndex = (page - 1) * pageSize + idx;
@@ -2612,9 +2840,12 @@
         const rb = document.querySelector(`#claimScopeBox input[name="claimScope"][value="${sc}"]`);
         if (rb) { rb.checked = true; rb.dispatchEvent(new Event("change")); }
       }
-      if (cfg.opTag) {
-        const ob = document.querySelector(`#claimOpTagBox input[name="claimOpTag"][value="${cfg.opTag}"]`);
-        if (ob) { ob.checked = true; ob.dispatchEvent(new Event("change")); }
+      if (cfg.opTag != null && claimOpPicker) {
+        claimOpPicker.setValues(cfg.opTag); // 兼容旧配置里的 "all"/单字符串
+        if (normalizeOpScenes(cfg.opTag).length) {
+          const ob = $("claimOpTagBox");
+          if (ob) ob.dispatchEvent(new Event("change", { bubbles: true }));
+        }
       }
       if (cfg.type) {
         const tb = document.querySelector(`#claimTypeBox .claim-type[data-type="${cfg.type}"]`);
@@ -2938,8 +3169,7 @@
     return (RELEASE_SCOPES[k] || RELEASE_SCOPES.all).label;
   }
   function releaseOpTagVal() {
-    const r = document.querySelector('#moreRelease input[name="releaseOpTag"]:checked');
-    return r && r.value ? r.value : "all";
+    return releaseOpPicker ? releaseOpPicker.getValues() : [];
   }
   // 质检分页与释放共用筛选 DTO；释放请求不带 pageNo/pageSize（与平台抓包一致）
   function releaseQueryDTO(names, statuses, opTag) {
@@ -2951,7 +3181,8 @@
       ? statuses.slice()
       : RELEASE_SCOPES.all.statuses.slice();
     dto.datasetNameList = names;
-    if (opTag && opTag !== "all") dto.opScenes = [opTag];
+    const releaseOpScenes = normalizeOpScenes(opTag);
+    if (releaseOpScenes.length) dto.opScenes = releaseOpScenes;
     return dto;
   }
   // 一行一个完整名称，也兼容逗号 / 分号 / 顿号 / 空白分隔；去包裹引号、去重保序
@@ -3158,7 +3389,7 @@
     const token = getToken();
     const names = releasePendingNames;
     const statuses = releasePendingStatuses || RELEASE_SCOPES.all.statuses.slice();
-    const opTag = releasePendingOpTag || "all";
+    const opTag = releasePendingOpTag || [];
     const btn = $("releaseConfirmBtn");
     const row = $("releaseConfirmRow");
     const resultBox = $("releaseResult");
@@ -3254,15 +3485,13 @@
       releaseSetMsg("释放范围已修改，请重新查询命中。", "");
     });
   });
-  // 运营标签一改，旧预检 / 确认同样作废，必须按新标签重新查命中
-  document.querySelectorAll('#moreRelease input[name="releaseOpTag"]').forEach(radio => {
-    radio.addEventListener("change", () => {
-      if (!radio.checked) return;
-      releaseResetConfirm();
-      const rb = $("releaseResult");
-      if (rb) { rb.hidden = true; rb.innerHTML = ""; }
-      releaseSetMsg("运营标签已修改，请重新查询命中。", "");
-    });
+  // 运营标签一改（多选确定 / 清空 / 删 chip 都会冒泡 change），旧预检 / 确认作废，必须重新查命中
+  const releaseOpBox = $("releaseOpTagBox");
+  if (releaseOpBox) releaseOpBox.addEventListener("change", () => {
+    releaseResetConfirm();
+    const rb = $("releaseResult");
+    if (rb) { rb.hidden = true; rb.innerHTML = ""; }
+    releaseSetMsg("运营标签已修改，请重新查询命中。", "");
   });
   // ---------- 更多功能：质检批开（批量打开质检页） ----------
   let OPEN_ROWS = [], OPEN_TAB_IDS = [], OPEN_STOP = false, OPEN_RUNNING = false;
