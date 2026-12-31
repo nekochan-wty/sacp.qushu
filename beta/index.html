@@ -190,12 +190,41 @@
   #openTable thead th { position: sticky; top: 0; z-index: 1; }
   #openTbody td.nm { word-break: break-all; min-width: 130px; }
   #openTbody td { vertical-align: middle; }
+  /* 运营标签可搜索多选下拉（领取 / 释放共用） */
+  .opick { position: relative; width: 100%; max-width: 460px; font-size: 13px; }
+  .opick.is-disabled { opacity: .55; pointer-events: none; }
+  .opick-trigger { min-height: 34px; width: 100%; box-sizing: border-box; display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+    padding: 4px 30px 4px 8px; border: 1px solid #d6deea; border-radius: 9px; background: #fff; cursor: text; }
+  .opick-trigger .ph { color: #9ca3af; font-size: 12.5px; }
+  .opick-chip { display: inline-flex; align-items: center; gap: 5px; background: #e8effc; color: #1e40af;
+    border: 1px solid #c7d7f5; border-radius: 6px; padding: 1px 4px 1px 8px; font-size: 12px; line-height: 1.7; white-space: nowrap; }
+  .opick-chip b { cursor: pointer; font-weight: 700; opacity: .65; padding: 0 2px; border-radius: 4px; }
+  .opick-chip b:hover { opacity: 1; background: #c7d7f5; }
+  .opick-caret { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: #6b7280; pointer-events: none; font-size: 11px; }
+  .opick-menu { position: absolute; z-index: 9999; left: 0; right: 0; margin-top: 4px; background: #fff;
+    border: 1px solid #d6deea; border-radius: 10px; box-shadow: 0 14px 38px rgba(15,23,42,.20); padding: 8px; display: none; }
+  .opick.open .opick-menu { display: block; }
+  .opick-search { width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid #d6deea; border-radius: 8px; font-size: 13px; outline: none; }
+  .opick-search:focus { border-color: #2b5cb8; }
+  .opick-list { max-height: 224px; overflow: auto; margin: 7px 0; display: flex; flex-direction: column; }
+  .opick-opt { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; cursor: pointer; color: #1f2937; }
+  .opick-opt:hover { background: #f1f5fd; }
+  .opick-opt input { margin: 0; accent-color: #2b5cb8; }
+  .opick-opt .src { margin-left: auto; color: #9ca3af; font-size: 11px; }
+  .opick-add { color: #1d4ed8; font-weight: 600; }
+  .opick-empty { color: #9ca3af; padding: 8px; font-size: 12.5px; }
+  .opick-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid #eef1f6; padding-top: 8px; }
+  .opick-foot .cnt { color: #6b7280; font-size: 12px; }
+  .opick-foot .btns { display: flex; gap: 8px; }
+  .opick-foot button { border: 1px solid #d6deea; background: #fff; border-radius: 8px; padding: 5px 16px; cursor: pointer; font-size: 13px; }
+  .opick-foot button.ok { background: #2b5cb8; color: #fff; border-color: #2b5cb8; }
+  .opick-foot button.ok:hover { background: #244d9c; }
 </style>
 </head>
 <body>
   <div class="hdr">
     <div class="hdr-left">
-      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.1.1-beta.6 先行版</span></h1>
+      <h1>SACP 质检取数 <span class="hint" id="verTag" style="font-weight:400">v3.1.1-beta.7 先行版</span></h1>
       <div id="cloudNote" class="hint"></div>
     </div>
     <div class="hdr-right">
@@ -333,11 +362,8 @@
     <label><input type="radio" name="claimScope" value="45">待复检（qualityStatus=4、5）</label>
     <label><input type="radio" name="claimScope" value="all" checked>全部（默认：待质检 + 待复检，0/4/5）</label>
   </div>
-  <label>运营标签（默认全部：不传标签参数，候选范围与现状一致）</label>
-  <div class="opts" id="claimOpTagBox">
-    <label><input type="radio" name="claimOpTag" value="all" checked>全部（默认）</label>
-    <label><input type="radio" name="claimOpTag" value="异形车">异形车</label>
-  </div>
+  <label>运营标签（不选 = 全部；可搜索 / 多选，也可输入完整标签名后回车添加）</label>
+  <div class="opts" id="claimOpTagBox"></div>
   <label for="claimCount">本次领取条数（「直接领取」和自动「按条数领」共用这一个数量）：按当前库存实领，从库存中间向两侧选取、跨页自动凑够，底层每批最多 200 条提交；手动领取不再受目标水位拦截，仅当你手动填写了正数硬上限时才按硬顶裁剪（默认 0 = 不限制）</label>
   <div class="row" style="margin-top:0">
     <div class="claim-presets" id="claimPresets">
@@ -473,8 +499,7 @@
     </div>
     <div class="row" style="margin-top:8px;gap:14px;flex-wrap:wrap;align-items:center">
       <span style="font-size:13px;color:#374151">运营标签</span>
-      <label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="radio" name="releaseOpTag" value="all" checked style="margin:0"> 全部（默认：不传标签参数）</label>
-      <label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="radio" name="releaseOpTag" value="异形车" style="margin:0"> 异形车</label>
+      <div id="releaseOpTagBox" style="flex:1;min-width:280px"></div>
     </div>
 
     <div id="releasePaneText">
@@ -604,7 +629,7 @@
   // 静态资源缓存号独立递增：每次改 app.js / xlsx-lite.js 发版 +1，并与 app.js VERSION、config.latestVersion 同步；
   // 浏览器按 ?v= 缓存，不 bump 会继续用旧脚本。index.html 本身不依赖该参数刷新。
   (function () {
-    var v = "369";
+    var v = "370";
     var s1 = document.createElement("script");
     s1.src = "xlsx-lite.js?v=" + v;
     s1.onload = function () {
